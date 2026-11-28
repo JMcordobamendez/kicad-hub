@@ -895,3 +895,51 @@ def cost_note(used, no_key, failed_, unpriced):
         shown = ", ".join(unpriced[:6]) + (f" and {len(unpriced) - 6} more" if len(unpriced) > 6 else "")
         parts.append(f"Not priced: {shown}.")
     return " ".join(parts)
+
+
+# --- versions (git) ------------------------------------------------------------------------------
+
+FILE_KINDS = {".kicad_pcb": "Board", ".kicad_sch": "Schematic", ".kicad_pro": "Project settings",
+              ".kicad_dru": "Design rules", ".kicad_sym": "Symbol library", ".kicad_mod": "Footprint",
+              ".step": "3D model", ".stp": "3D model", ".wrl": "3D model", ".pdf": "Document",
+              ".md": "Notes", ".csv": "Table", ".yaml": "Settings", ".yml": "Settings"}
+
+
+def file_kind(path, name=""):
+    """What a changed file is, in plain words: "Board", "Schematic, Power sheet"."""
+    base = path.replace("\\", "/").rsplit("/", 1)[-1]
+    stem, ext = os.path.splitext(base)
+    if base in ("fp-lib-table", "sym-lib-table"):
+        return "Library list"
+    if base == "kicad-hub-sourcing.csv":
+        return "Supplier choices"
+    if base == "kicad-hub-requirements.yaml":
+        return "Requirements"
+    kind = FILE_KINDS.get(ext.lower(), "Other file")
+    if kind == "Schematic" and name and stem != name:
+        return f"Schematic, {stem} sheet"
+    return kind
+
+
+NEVER_SAVED = re.compile(r"(^|/)(\.history/|[^/]*-backups/|_autosave-|~?[^/]*\.lck$|fp-info-cache$|\.kicad-hub/)")
+
+
+def changed_files(porcelain_z, name=""):
+    """[{"path", "what", "how"}] from `git status --porcelain=v1 -z`: how is "changed",
+    "new" or "deleted". KiCad's own working files are left out even when the repository
+    does not ignore them: its local history (.history/, a repository of its own since
+    KiCad 10), backups, locks, autosaves and caches."""
+    out, parts, i = [], porcelain_z.split("\0"), 0
+    while i < len(parts):
+        entry = parts[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        xy, path = entry[:2], entry[3:]
+        if "R" in xy or "C" in xy:
+            i += 1  # the old name follows
+        if NEVER_SAVED.search(path):
+            continue
+        how = "new" if "?" in xy or "A" in xy else "deleted" if "D" in xy else "changed"
+        out.append({"path": path, "what": file_kind(path, name), "how": how})
+    return sorted(out, key=lambda f: f["path"].lower())

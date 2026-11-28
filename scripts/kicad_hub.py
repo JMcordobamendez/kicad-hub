@@ -914,6 +914,43 @@ def cached_base_bom(k, folder, name, reports, labels, base, out):
     return parts
 
 
+def saved_bom(k, folder, name, reports, labels, out):
+    """<reports>/bom-parts-saved.csv: the BOM of the last saved version (HEAD), cached per
+    commit like main's. False when there is no saved version yet."""
+    if not _git_out("rev-parse", "--verify", "--quiet", "HEAD^{commit}"):
+        return False
+    if cached_base_bom(k, folder, name, reports, labels, "HEAD", out) is None:
+        return False
+    os.replace(f"{reports}/bom-parts-base.csv", f"{reports}/bom-parts-saved.csv")
+    return True
+
+
+def versions(name, reports):
+    """What the app's Save version needs: git there, a repository, the last saved version
+    and what changed since (files in plain words, parts)."""
+    info = {"git": bool(shutil.which("git")), "repo": False}
+    if not info["git"] or not _git_out("rev-parse", "--git-dir"):
+        return info
+    info["repo"] = True
+    head = _git_out("rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+    info["head"] = head[:7]
+    info["head_message"] = _git_out("log", "-1", "--format=%s") if head else ""
+    info["head_date"] = _git_out("log", "-1", "--format=%cI") if head else ""
+    try:
+        r = subprocess.run(["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        porcelain = r.stdout if r.returncode == 0 else ""
+    except OSError:
+        porcelain = ""
+    info["changed"] = plain.changed_files(porcelain, name)
+    saved = plain.load_bom(f"{reports}/bom-parts-saved.csv") if head else None
+    current = plain.load_bom(f"{reports}/bom-parts.csv")
+    if saved is not None and current is not None:
+        added, removed, changed = plain.bom_changes(saved, current)
+        info["bom"] = {"added": added, "removed": removed, "changed": changed}
+    return info
+
+
 def cmd_status(args):
     """The quick check for the desktop app: ERC, DRC (with the board against the schematic),
     the BOM against main, missing fields and datasheets, in plain words in <out>/status.json.
@@ -941,6 +978,7 @@ def cmd_status(args):
             fab = (args.fab_profile, plain.load_json(f"{reports}/drc-fab.json"))
         labels = bom_labels(args.required_fields)
         boms(k, folder, name, reports, labels, [])
+        saved_bom(k, folder, name, reports, labels, args.out)  # first: it reuses bom-parts-base.csv
         compared = cached_base_bom(k, folder, name, reports, labels, base, args.out) if base else None
         found = None
         if run_script("datasheets.py", "--bom", f"{reports}/bom-parts.csv", "--project-dir", folder,
@@ -951,6 +989,7 @@ def cmd_status(args):
                              found, plain.load_json(f"{args.out}/{LINK_CACHE}"), fab,
                              args.datasheet_optional_refs, args.check_capacitor_voltage.strip().lower() == "true")
         result["kicad"] = k.where
+        result["versions"] = versions(name, reports)
     except (StepError, detect.DetectError, kicad.KiCadNotFound) as e:
         result = plain.failed(name, str(e))
         _stamp(result, started)

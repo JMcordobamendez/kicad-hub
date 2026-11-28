@@ -1,5 +1,6 @@
-# KiCad backups and caches
+# KiCad backups, local history (KiCad 10: a repository of its own) and caches
 *-backups/
+.history/
 fp-info-cache
 *.kicad_prl
 _autosave-*

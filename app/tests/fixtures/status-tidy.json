@@ -174,5 +174,38 @@
  "seconds": 16.2,
  "commit": "744cb38",
  "branch": "main",
- "changed": true
+ "changed": true,
+ "versions": {
+  "git": true,
+  "repo": true,
+  "head": "744cb38",
+  "head_message": "Route the USB pair",
+  "head_date": "2026-11-27T18:00:00+01:00",
+  "changed": [
+   {
+    "path": "hardware/riego-nodo-base/riego-nodo-base.kicad_pcb",
+    "what": "Board",
+    "how": "changed"
+   },
+   {
+    "path": "hardware/riego-nodo-base/Power.kicad_sch",
+    "what": "Schematic, Power sheet",
+    "how": "changed"
+   },
+   {
+    "path": "hardware/riego-nodo-base/lib/3d/L_Bourns_SRN6028C.step",
+    "what": "3D model",
+    "how": "new"
+   }
+  ],
+  "bom": {
+   "added": [
+    "C31"
+   ],
+   "removed": [],
+   "changed": [
+    "L2"
+   ]
+  }
+ }
 }
