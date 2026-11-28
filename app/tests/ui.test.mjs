@@ -37,7 +37,11 @@ function mockCore(initial) {
         if (window.ORDER_ERROR) throw window.ORDER_ERROR;
         state = { ...state, ordering: "Starting" };
       }
-      if (name === "open_package") return null;
+      if (name === "open_package" || name === "open_review") return null;
+      if (["new_change", "send_review", "update_project", "keep_sides", "back_to_main"].includes(name)) {
+        if (window.VERSION_ERROR) throw window.VERSION_ERROR;
+        return { ok: true, message: `done: ${name}` };
+      }
       if (name === "save_version" || name === "keep_versions") {
         if (window.SAVE_ERRORS && window.SAVE_ERRORS.length) throw window.SAVE_ERRORS.shift();
         const v = { ...(state.status.versions || {}), repo: true, changed: [], head: "9a1b2c3", head_message: args.message || "First version" };
@@ -282,6 +286,52 @@ await test("versions: a folder without them, and errors in the dialog", async ()
   assert.match(await page.textContent(".modal .said"), /needs Git/);
   await page.keyboard.press("Escape");
   assert.equal(await page.$(".modal"), null);
+  await page.close();
+});
+
+await test("changes and review: where you are, the buttons, Start a change, Send, Accept", async () => {
+  const status = fixture("status-tidy.json");
+  status.versions = { ...status.versions, changed: [], branch: "move-usb", default: "main", remote: true,
+                      github: "https://github.com/ana/riego", upstream: "origin/move-usb", ahead: 2, behind: 0, conflicts: [] };
+  const page = await open({ ...base, status });
+  assert.equal(await page.textContent(".where"), 'On the change "move-usb" · 2 versions not sent for review yet.');
+  const buttons = await page.$$eval(".versions-buttons .pill", (e) => e.map((b) => b.textContent));
+  assert.deepEqual(buttons, ["Start a change", "Send for review", "Update", "Accept change", "Back to main"]);
+  assert.ok(await page.$eval("[data-act='send']", (b) => b.classList.contains("strong")));   // the next step
+  await page.click("[data-act='change']");
+  await page.fill("#change-name", "Move the USB connector");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("#change-name", { state: "detached" });
+  assert.deepEqual((await page.evaluate(() => window.calls)).at(-1), ["new_change", { name: "Move the USB connector" }]);
+  await page.click("[data-act='send']");
+  await page.waitForSelector(".versions .said.good");
+  assert.equal(await page.textContent(".versions .said"), "done: send_review");
+  await page.click("[data-act='accept']");
+  await page.waitForFunction(() => /merge the change there/.test(document.querySelector(".versions .said").textContent));
+  await page.evaluate(() => { window.VERSION_ERROR = "Save a version first, then Update."; });
+  await page.click("[data-act='update']");
+  await page.waitForSelector(".versions .said.bad");
+  if (shots) await page.screenshot({ path: join(shots, "versions-change.png"), fullPage: true });
+  await page.close();
+});
+
+await test("on main without GitHub: no review buttons; with files changed on both sides: keep one side", async () => {
+  const status = fixture("status-tidy.json");
+  status.versions = { ...status.versions, changed: [], branch: "main", default: "main", remote: false, github: "",
+                      upstream: "", ahead: 0, behind: 0, conflicts: [] };
+  let page = await open({ ...base, status });
+  assert.deepEqual(await page.$$eval(".versions-buttons .pill", (e) => e.map((b) => b.textContent)), ["Start a change"]);
+  await page.close();
+  status.versions = { ...status.versions, remote: true, behind: 3,
+                      conflicts: [{ path: "hw/riego.kicad_pcb", what: "Board" }, { path: "hw/Power.kicad_sch", what: "Schematic, Power sheet" }] };
+  page = await open({ ...base, status });
+  assert.match(await page.textContent(".where"), /3 new versions on GitHub: Update/);
+  assert.match(await page.textContent(".modal-card h2"), /Changed on both sides/);
+  await page.check("input[name='side-1'][value='theirs']");
+  await page.click("[data-act='conflict-go']");
+  assert.deepEqual((await page.evaluate(() => window.calls)).at(-1),
+                   ["keep_sides", { keep: { "hw/riego.kicad_pcb": "mine", "hw/Power.kicad_sch": "theirs" }, abort: false }]);
+  if (shots) await page.screenshot({ path: join(shots, "conflicts.png") });
   await page.close();
 });
 

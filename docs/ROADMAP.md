@@ -86,7 +86,7 @@ owner's real board. The owner found it unfriendly (a ZIP to install, one button,
 in the browser full of jargon) and commissioned a **desktop app beside KiCad** (phase 7E,
 2026-11-25): the quick check in plain words (`kicad_hub.py status`) and the app's window
 (`app/`), Show in KiCad, Prepare the order (#67–#70) and the Windows installer (#71) are
-merged; phase 7D started in the app with Save version (in review). Left in B: before/after images without PIL, KiBot optional, small things.
+merged; phase 7D in the app: Save version merged (#72), the other four actions in review. Left in B: before/after images without PIL, KiBot optional, small things.
 Left in A: the template repository. Then versions without the terminal (D).
 
 **Legend:** green = done · orange = next / in progress · grey = planned ·
@@ -647,7 +647,7 @@ merged only when the owner says; the owner's Windows PC session tries each build
 ### D — Versions and review without the terminal (medium to large, after B and C)
 Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per PR.
 
-- [ ] **Save version** (in review, 2026-11-28): `status` now says what changed since the
+- [x] **Save version** (#72, 2026-11-28): `status` now says what changed since the
       last saved version: the files in plain words ("Board", "Schematic, Power sheet",
       "3D model · new") and the parts added, removed or changed (the BOM of the last
       commit, exported once per commit and cached like main's). KiCad's own working files
@@ -662,10 +662,27 @@ Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per P
       Without Git: a sentence saying to install Git for Windows. Tried for real in the app
       on the example repository. The before/after images of sheets and layers in the
       dialog are left for later (they need the renders, CI-only today)
-- [ ] **Start a change** (branch), **Send for review** (push + PR), **Update** (pull),
-      **Accept change** (merge the PR on GitHub, only with green checks). The portal on
-      GitHub Pages is static and can't touch the files on disk; opening and accepting a
-      PR could also live there, through the GitHub API
+- [ ] **Start a change, Send for review, Update, Accept change** (in review, 2026-11-28;
+      owner: pull requests in the browser, "dale"). The app keeps no GitHub token:
+      signing in is Git's (Git for Windows asks in the browser), and the pull request is
+      created and merged on GitHub's own pages, where its checks show.
+      *Start a change* asks what the change is and makes a branch of it ("Move the USB
+      connector" → `move-the-usb-connector`, accents dropped); unsaved work comes along.
+      *Send for review* pushes the branch and opens GitHub's "compare" page to create the
+      pull request (on main it only pushes). *Update* fetches and brings the new versions
+      (fast-forward, else a merge); a file changed on both sides is kept from one side,
+      chosen per file ("Keep mine" / "Keep theirs", or "Cancel the update"), because
+      KiCad files can't be combined line by line. *Accept change* opens the change's pull
+      request on GitHub, to merge it there once the checks are green; *Back to main*
+      switches back and brings main up to date. Send for review and Update refuse while
+      there is unsaved work. Where you are shows above the buttons ("On the change
+      "move-usb" · 2 versions not sent for review yet"); `status` gives the branch, the
+      GitHub repository, versions ahead and behind (as of the last fetch: no network on
+      every save) and the files in conflict. After an update or a switch the app says to
+      reopen the project in KiCad: KiCad's behaviour with files changed under it is not
+      checked yet. Tested with real git against a local remote standing in for GitHub
+      (`cargo test`: a change sent, an update with the board changed on both sides);
+      Start a change and Back to main tried in the app
 - [ ] KiCad files don't merge: warn before ("Ana also changed `Power.kicad_sch`") and,
       on a conflict, offer only "keep mine" / "keep theirs" per file
 - [ ] Changing branch with the project open: force save and reload (not checked how

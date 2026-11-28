@@ -16,6 +16,13 @@ changed: the window lists the files changed since the last version, in plain wor
 the parts added, removed or changed. A folder that is not a git repository yet gets
 *Start keeping versions*. Needs Git (Git for Windows).
 
+**Start a change, Send for review, Update, Accept change** work with GitHub without a
+terminal: a change is a branch; Send for review pushes it and opens GitHub's page to
+create the pull request; Update brings what others sent, and a KiCad file changed on both
+sides is kept from one side ("Keep mine" / "Keep theirs"); Accept change opens the pull
+request on GitHub to merge it there. The app keeps no GitHub token: Git for Windows signs
+in through the browser.
+
 **Prepare the order** runs the slow steps (`kicad_hub.py run --skip portal`: datasheet
 links, prices and stock, the fab package, requirements, report; about three minutes on a
 large board) and shows the cost per board for each batch, the parts short on stock, the

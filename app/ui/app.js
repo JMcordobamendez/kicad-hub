@@ -26,6 +26,9 @@ let state = null;
 let notice = null; // {ok, message, id}: the answer of the last Show in KiCad
 let orderNote = ""; // why Prepare the order or Show the fab package could not start
 let saving = null; // the Save version dialog: {message, name, email, who, error, busy}
+let naming = null; // the Start a change dialog: {name, error}
+let versionsNote = null; // {ok, message}: the answer of the last version action
+let versionsBusy = false;
 
 function esc(text) {
   return String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -235,8 +238,81 @@ function versionsStrip() {
       ${n > 8 ? `<span class="file-chip">+${n - 8}</span>` : ""}</div>`;
     button = `<button type="button" class="pill" data-act="save">Save version</button>`;
   }
+  const where = v.repo && v.head ? whereLine(v) : "";
   return `<section class="versions full-only" aria-label="Versions"><div class="versions-text">
-    <span class="versions-line">${esc(text)}</span>${chips}</div>${button}</section>`;
+    ${where ? `<span class="where">${esc(where)}</span>` : ""}
+    <span class="versions-line">${esc(text)}</span>${chips}
+    ${versionsNote ? `<span class="said ${versionsNote.ok ? "good" : "bad"}" role="status">${esc(versionsNote.message)}</span>` : ""}
+    </div><div class="versions-buttons">${button}${reviewButtons(v)}</div></section>`;
+}
+
+function whereLine(v) {
+  const onChange = v.branch && v.branch !== v.default;
+  let text = onChange ? `On the change "${v.branch}"` : `On ${v.branch || v.default}`;
+  if (v.ahead) text += ` · ${plural(v.ahead, "version")} not sent for review yet`;
+  if (v.behind) text += ` · ${plural(v.behind, "new version")} on GitHub: Update`;
+  return text + ".";
+}
+
+function reviewButtons(v) {
+  if (!v.repo || !v.head) return "";
+  const busy = versionsBusy ? "disabled" : "";
+  const onChange = v.branch && v.branch !== v.default;
+  const b = (act, label, primary) => `<button type="button" class="pill${primary ? " strong" : ""}" data-act="${act}" ${busy}>${label}</button>`;
+  let out = b("change", "Start a change");
+  if (v.remote) {
+    out += b("send", onChange ? "Send for review" : "Send to GitHub", onChange && v.ahead);
+    out += b("update", "Update", v.behind);
+  }
+  if (onChange && v.github) out += b("accept", "Accept change");
+  if (onChange) out += b("main", `Back to ${v.default}`);
+  return out;
+}
+
+function changeDialog() {
+  if (!naming) return "";
+  return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="change-title"><div class="modal-card">
+    <h2 id="change-title">Start a change</h2>
+    <p class="muted">A change is a separate line of versions: work on it, send it for review, and it joins
+      ${esc((versionsInfo() || {}).default || "main")} once accepted. Unsaved work comes along.</p>
+    <label class="field"><span>What is the change?</span>
+      <input id="change-name" value="${esc(naming.name || "")}" placeholder="e.g. Move the USB connector"></label>
+    ${naming.error ? `<p class="said bad" role="alert">${esc(naming.error)}</p>` : ""}
+    <div class="modal-buttons"><button type="button" class="pill" data-act="change-cancel">Cancel</button>
+      <button type="button" class="pill primary" data-act="change-go">Start the change</button></div>
+  </div></div>`;
+}
+
+function conflictDialog() {
+  const v = versionsInfo();
+  const files = (v && v.conflicts) || [];
+  if (!files.length) return "";
+  return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="conflict-title"><div class="modal-card">
+    <h2 id="conflict-title">Changed on both sides</h2>
+    <p class="muted">These files were changed by you and by someone else. KiCad files can't be combined, so keep one
+      side of each: yours, or the one from GitHub.</p>
+    <ul class="conflicts">${files.map((f, i) => `<li><strong>${esc(f.what)}</strong>
+      <span class="mono">${esc(f.path.split("/").pop())}</span>
+      <span class="sides"><label><input type="radio" name="side-${i}" value="mine" data-path="${esc(f.path)}" checked> Keep mine</label>
+      <label><input type="radio" name="side-${i}" value="theirs" data-path="${esc(f.path)}"> Keep theirs</label></span></li>`).join("")}</ul>
+    ${versionsNote && !versionsNote.ok ? `<p class="said bad" role="alert">${esc(versionsNote.message)}</p>` : ""}
+    <div class="modal-buttons"><button type="button" class="pill" data-act="conflict-abort" ${versionsBusy ? "disabled" : ""}>Cancel the update</button>
+      <button type="button" class="pill primary" data-act="conflict-go" ${versionsBusy ? "disabled" : ""}>Keep these</button></div>
+  </div></div>`;
+}
+
+async function versionAct(name, args) {
+  versionsBusy = true;
+  versionsNote = { ok: true, message: { send_review: "Sending…", update_project: "Updating…", back_to_main: "Switching…" }[name] || "Working…" };
+  render();
+  try {
+    const r = await core.invoke(name, args || {});
+    versionsNote = r && r.message ? { ok: !!r.ok, message: r.message } : null;
+  } catch (e) {
+    versionsNote = { ok: false, message: String(e && e.message ? e.message : e) };
+  }
+  versionsBusy = false;
+  render();
 }
 
 function navSave() { // always in view, however long the list
@@ -375,8 +451,9 @@ function render() {
     }
   }
   const focused = document.activeElement && document.activeElement.id;
-  root.innerHTML = state.project ? project() + saveDialog() : welcome();
-  if (focused && saving) { const el = document.getElementById(focused); if (el) el.focus(); }
+  if (naming) { const el = document.getElementById("change-name"); if (el) naming.name = el.value; }
+  root.innerHTML = state.project ? project() + saveDialog() + changeDialog() + conflictDialog() : welcome();
+  if (focused && (saving || naming)) { const el = document.getElementById(focused); if (el) el.focus(); }
 }
 
 // --- actions --------------------------------------------------------------------------------
@@ -408,6 +485,26 @@ document.addEventListener("click", (ev) => {
     if (box) box.focus();
   } else if (el.dataset.act === "save-cancel") { saving = null; render(); }
   else if (el.dataset.act === "save-go") saveGo();
+  else if (el.dataset.act === "change") {
+    naming = { name: "" };
+    render();
+    document.getElementById("change-name").focus();
+  } else if (el.dataset.act === "change-cancel") { naming = null; render(); }
+  else if (el.dataset.act === "change-go") changeGo();
+  else if (el.dataset.act === "send") versionAct("send_review");
+  else if (el.dataset.act === "update") versionAct("update_project");
+  else if (el.dataset.act === "main") versionAct("back_to_main");
+  else if (el.dataset.act === "accept") versionAct("open_review").then(() => {
+    if (versionsNote === null) {
+      versionsNote = { ok: true, message: "GitHub opens in your browser: merge the change there once its checks are green, then come back and press Back to main." };
+      render();
+    }
+  });
+  else if (el.dataset.act === "conflict-go" || el.dataset.act === "conflict-abort") {
+    const keep = {};
+    document.querySelectorAll(".conflicts input:checked").forEach((r) => { keep[r.dataset.path] = r.value; });
+    versionAct("keep_sides", { keep, abort: el.dataset.act === "conflict-abort" });
+  }
   else if (el.dataset.act === "package") orderAct("open_package");
   else if (el.dataset.act === "side") act("set_mode", { mode: "side" });
   else if (el.dataset.act === "full") act("set_mode", { mode: "full" });
@@ -451,6 +548,19 @@ async function showInKiCad(id) {
   await act("get_state");
 })();
 
+async function changeGo() {
+  const name = document.getElementById("change-name").value;
+  try {
+    const r = await core.invoke("new_change", { name });
+    naming = null;
+    versionsNote = { ok: true, message: r.message };
+  } catch (e) {
+    naming = { name, error: String(e && e.message ? e.message : e) };
+  }
+  render();
+}
+
 document.addEventListener("keydown", (ev) => {
-  if (saving && ev.key === "Escape") { saving = null; render(); }
+  if (ev.key === "Escape" && (saving || naming)) { saving = null; naming = null; render(); }
+  if (ev.key === "Enter" && naming && ev.target.id === "change-name") changeGo();
 });

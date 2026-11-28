@@ -626,6 +626,229 @@ async fn keep_versions(app: AppHandle, shared: State<'_, Shared>, name: Option<S
     Ok(v)
 }
 
+// --- changes and review (git branches, GitHub in the browser) -----------------------------------
+
+/// A branch name from the user's words: "Move the USB connector" -> "move-the-usb-connector".
+fn branch_name(words: &str) -> String {
+    let mut out = String::new();
+    for c in words.trim().to_lowercase().chars() {
+        let c = match c {
+            'á' | 'à' | 'â' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'ö' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ñ' => 'n',
+            'ç' => 'c',
+            c => c,
+        };
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    let out = out.trim_end_matches('-');
+    out.chars().take(50).collect::<String>().trim_end_matches('-').to_string()
+}
+
+/// The versions part of status.json (what the engine said at the last check).
+fn versions_of(project: &Project) -> Value {
+    read_status(project).and_then(|s| s.get("versions").cloned()).unwrap_or(Value::Null)
+}
+
+fn text(v: &Value, key: &str) -> String {
+    v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+fn unsaved(v: &Value) -> bool {
+    v.get("changed").and_then(Value::as_array).map_or(false, |a| !a.is_empty())
+}
+
+const REOPEN: &str = "If KiCad has the project open, close it and open it again to see the new files.";
+
+/// Start a change: a branch for it, from where the user is; unsaved work comes along.
+fn start_change(project: &Project, words: &str) -> Result<String, String> {
+    let name = branch_name(words);
+    if name.is_empty() {
+        return Err("Give the change a name, e.g. \"Move the USB connector\".".into());
+    }
+    let work = Path::new(&project.work);
+    if git(work, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{name}")]).is_ok() {
+        return Err(format!("There is already a change called {name}."));
+    }
+    git(work, &["switch", "-q", "-c", &name])?;
+    Ok(format!("You are now working on the change \"{name}\". Save versions as usual, then Send for review."))
+}
+
+/// Send for review: push the branch; for a change, the browser opens GitHub's page to ask
+/// for the review (the pull request). Signing in to GitHub is Git's (Git for Windows asks
+/// in the browser), so the app keeps no token.
+fn send_for_review(project: &Project, open: &dyn Fn(&str) -> Result<(), String>) -> Result<String, String> {
+    let v = versions_of(project);
+    if unsaved(&v) {
+        return Err("Save a version first: Send for review sends the saved versions.".into());
+    }
+    if !v.get("remote").and_then(Value::as_bool).unwrap_or(false) {
+        return Err("This project is not on GitHub yet. Put it there once (the manual's first steps), then try again.".into());
+    }
+    let (branch, default, github) = (text(&v, "branch"), text(&v, "default"), text(&v, "github"));
+    if branch.is_empty() {
+        return Err("Start a change first: there is no branch to send.".into());
+    }
+    git(Path::new(&project.work), &["push", "-q", "-u", "origin", &branch])
+        .map_err(|e| format!("GitHub did not take it: {e}"))?;
+    if branch != default && !github.is_empty() {
+        open(&format!("{github}/compare/{default}...{branch}?expand=1"))?;
+        return Ok("Sent. GitHub opens in your browser: press \"Create pull request\" to ask for the review.".into());
+    }
+    Ok("Sent to GitHub.".into())
+}
+
+/// Update: bring the versions others sent. KiCad files can't be combined line by line, so
+/// unsaved work must be saved first, and a file changed on both sides is kept from one side.
+fn update(project: &Project) -> Result<String, String> {
+    let v = versions_of(project);
+    if unsaved(&v) {
+        return Err("Save a version first, then Update.".into());
+    }
+    let work = Path::new(&project.work);
+    git(work, &["fetch", "-q", "origin"]).map_err(|e| format!("GitHub did not answer: {e}"))?;
+    if git(work, &["rev-parse", "--abbrev-ref", "@{u}"]).is_err() {
+        let branch = text(&v, "branch");
+        if git(work, &["rev-parse", "--verify", "--quiet", &format!("refs/remotes/origin/{branch}")]).is_err() {
+            return Err("Nothing to update from: this change is not on GitHub yet.".into());
+        }
+        git(work, &["branch", "-q", "--set-upstream-to", &format!("origin/{branch}")])?;
+    }
+    let behind = git(work, &["rev-list", "--count", "HEAD..@{u}"])?.parse::<u32>().unwrap_or(0);
+    if behind == 0 {
+        return Ok("Already up to date.".into());
+    }
+    let n = if behind == 1 { "1 new version".to_string() } else { format!("{behind} new versions") };
+    if git(work, &["merge", "-q", "--ff-only", "@{u}"]).is_ok() {
+        return Ok(format!("Updated: {n}. {REOPEN}"));
+    }
+    match git(work, &["merge", "-q", "--no-edit", "@{u}"]) {
+        Ok(_) => Ok(format!("Updated: {n}, combined with yours. {REOPEN}")),
+        Err(e) => {
+            let conflicts = git(work, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
+            if conflicts.is_empty() {
+                Err(e)
+            } else {
+                Ok("Some files were changed on both sides: choose which to keep.".into())
+            }
+        }
+    }
+}
+
+/// After Update met files changed on both sides: keep "mine" or "theirs" for each, or give
+/// up the update ("abort").
+fn keep_one_side(project: &Project, keep: &std::collections::BTreeMap<String, String>, abort: bool) -> Result<String, String> {
+    let work = Path::new(&project.work);
+    if abort {
+        git(work, &["merge", "--abort"])?;
+        return Ok("Update cancelled: your files are as they were.".into());
+    }
+    for (path, side) in keep {
+        let flag = if side == "theirs" { "--theirs" } else { "--ours" };
+        git(work, &["checkout", flag, "--", path])?;
+        git(work, &["add", "--", path])?;
+    }
+    if !git(work, &["diff", "--name-only", "--diff-filter=U"])?.is_empty() {
+        return Err("Choose a side for every file.".into());
+    }
+    git(work, &["commit", "-q", "--no-edit"])?;
+    Ok(format!("Updated. {REOPEN}"))
+}
+
+/// Back to main (after a change was accepted on GitHub): switch, then bring it up to date.
+fn back_to_default(project: &Project) -> Result<String, String> {
+    let v = versions_of(project);
+    if unsaved(&v) {
+        return Err("Save a version first, then go back.".into());
+    }
+    let (work, default) = (Path::new(&project.work), text(&v, "default"));
+    git(work, &["switch", "-q", &default])?;
+    let synced = git(work, &["fetch", "-q", "origin"]).is_ok()
+        && git(work, &["rev-parse", "--abbrev-ref", "@{u}"]).is_ok()
+        && git(work, &["merge", "-q", "--ff-only", "@{u}"]).is_ok();
+    let with = if synced { ", up to date with GitHub" } else { "" };
+    Ok(format!("Back on {default}{with}. {REOPEN}"))
+}
+
+/// Open a web page in the user's browser.
+fn open_url(url: &str) -> Result<(), String> {
+    let mut cmd = if cfg!(windows) {
+        let mut c = Command::new("rundll32");
+        c.args(["url.dll,FileProtocolHandler", url]);
+        c
+    } else if cfg!(target_os = "macos") {
+        let mut c = Command::new("open");
+        c.arg(url);
+        c
+    } else {
+        let mut c = Command::new("xdg-open");
+        c.arg(url);
+        c
+    };
+    quiet(&mut cmd).spawn().map(|_| ()).map_err(|e| format!("Can't open the browser: {e}"))
+}
+
+/// Run one of the actions above on the open project, then check again (files, branch).
+async fn version_action(app: AppHandle, shared: Shared,
+                        f: impl FnOnce(&Project) -> Result<String, String>) -> Result<Shown, String> {
+    let project = {
+        let i = shared.lock().unwrap();
+        if i.checking || i.ordering.is_some() {
+            return Err("Wait for the check to finish, then try again.".into());
+        }
+        i.project.clone().ok_or("Choose a project first.")?
+    };
+    let message = f(&project)?;
+    check(&app, &shared);
+    Ok(Shown { ok: true, message })
+}
+
+#[tauri::command]
+async fn new_change(app: AppHandle, shared: State<'_, Shared>, name: String) -> Result<Shown, String> {
+    version_action(app, shared.inner().clone(), move |p| start_change(p, &name)).await
+}
+
+#[tauri::command]
+async fn send_review(app: AppHandle, shared: State<'_, Shared>) -> Result<Shown, String> {
+    version_action(app, shared.inner().clone(), |p| send_for_review(p, &open_url)).await
+}
+
+#[tauri::command]
+async fn update_project(app: AppHandle, shared: State<'_, Shared>) -> Result<Shown, String> {
+    version_action(app, shared.inner().clone(), update).await
+}
+
+#[tauri::command]
+async fn keep_sides(app: AppHandle, shared: State<'_, Shared>, keep: std::collections::BTreeMap<String, String>,
+                    abort: bool) -> Result<Shown, String> {
+    version_action(app, shared.inner().clone(), move |p| keep_one_side(p, &keep, abort)).await
+}
+
+#[tauri::command]
+async fn back_to_main(app: AppHandle, shared: State<'_, Shared>) -> Result<Shown, String> {
+    version_action(app, shared.inner().clone(), back_to_default).await
+}
+
+/// Accept change: the change's pull request on GitHub, to merge it there once its checks
+/// are green (GitHub shows them).
+#[tauri::command]
+fn open_review(shared: State<Shared>) -> Result<(), String> {
+    let project = shared.lock().unwrap().project.clone().ok_or("Choose a project first.")?;
+    let v = versions_of(&project);
+    let github = text(&v, "github");
+    if github.is_empty() {
+        return Err("This project is not on GitHub.".into());
+    }
+    open_url(&format!("{github}/pulls?q=is%3Apr+is%3Aopen+head%3A{}", text(&v, "branch")))
+}
+
 #[tauri::command]
 fn open_package(shared: State<Shared>) -> Result<(), String> {
     let project = shared.lock().unwrap().project.clone().ok_or("Choose a project first.")?;
@@ -779,7 +1002,8 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![get_state, choose_project, check_now, prepare_order, open_package, save_version,
-                                                 keep_versions, set_theme,
+                                                 keep_versions, new_change, send_review, update_project,
+                                                 keep_sides, back_to_main, open_review, set_theme,
                                                  set_mode, show_in_kicad])
         .run(tauri::generate_context!())
         .expect("kicad-hub could not start");
@@ -844,6 +1068,78 @@ mod tests {
         assert_eq!(git(&dir, &["log", "-1", "--format=%s"]).unwrap(), "Moved the USB connector");
         assert_eq!(git(&dir, &["status", "--porcelain", "--", "riego.kicad_pcb"]).unwrap(), "");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn branch_names_from_words() {
+        assert_eq!(branch_name("  Move the USB connector! "), "move-the-usb-connector");
+        assert_eq!(branch_name("Añadir LED de potencia"), "anadir-led-de-potencia");
+        assert_eq!(branch_name("***"), "");
+    }
+
+    /// status.json's versions, as the engine would write them after a check.
+    fn versions(p: &Project, v: Value) {
+        fs::create_dir_all(Path::new(&p.work).join(OUT)).unwrap();
+        fs::write(Path::new(&p.work).join(OUT).join("status.json"), serde_json::json!({"versions": v}).to_string()).unwrap();
+    }
+
+    #[test]
+    fn a_change_sent_for_review_then_an_update_with_both_sides_changed() {
+        let root = tmp("review");
+        let origin = root.join("origin.git");
+        git(&root, &["init", "-q", "--bare", "-b", "main", origin.to_str().unwrap()]).unwrap();
+        // Ana's project, on "GitHub"
+        let ana_dir = root.join("ana");
+        fs::create_dir_all(&ana_dir).unwrap();
+        let ana = project_in(&ana_dir);
+        start_versions(&ana, Some("Ana".into()), Some("ana@example.com".into())).unwrap();
+        let ana = resolve(&ana_dir).unwrap();
+        git(&ana_dir, &["remote", "add", "origin", origin.to_str().unwrap()]).unwrap();
+        git(&ana_dir, &["push", "-q", "-u", "origin", "main"]).unwrap();
+
+        // Start a change, save a version, Send for review
+        assert!(start_change(&ana, "Move the USB connector").unwrap().contains("move-the-usb-connector"));
+        assert!(start_change(&ana, "Move the USB connector").unwrap_err().contains("already"));
+        fs::write(ana_dir.join("riego.kicad_pcb"), "(kicad_pcb (usb moved))").unwrap();
+        git(&ana_dir, &["commit", "-q", "-am", "Move USB"]).unwrap();
+        versions(&ana, serde_json::json!({"changed": [], "remote": true, "branch": "move-the-usb-connector",
+                                          "default": "main", "github": "https://github.com/ana/riego"}));
+        let opened = std::cell::RefCell::new(Vec::new());
+        let msg = send_for_review(&ana, &|u| { opened.borrow_mut().push(u.to_string()); Ok(()) }).unwrap();
+        assert!(msg.contains("Create pull request"));
+        assert_eq!(opened.borrow().as_slice(),
+                   ["https://github.com/ana/riego/compare/main...move-the-usb-connector?expand=1"]);
+        assert!(git(&origin, &["rev-parse", "--verify", "refs/heads/move-the-usb-connector"]).is_ok());
+
+        // unsaved work stops Send for review and Update
+        versions(&ana, serde_json::json!({"changed": [{"path": "riego.kicad_pcb"}], "remote": true,
+                                          "branch": "move-the-usb-connector", "default": "main"}));
+        assert!(send_for_review(&ana, &|_| Ok(())).unwrap_err().contains("Save a version first"));
+        assert!(update(&ana).unwrap_err().contains("Save a version first"));
+
+        // back on main; Luis changes the same board on GitHub, Ana too, locally
+        versions(&ana, serde_json::json!({"changed": [], "default": "main", "branch": "move-the-usb-connector"}));
+        back_to_default(&ana).unwrap();
+        let luis_dir = root.join("luis");
+        git(&root, &["clone", "-q", origin.to_str().unwrap(), luis_dir.to_str().unwrap()]).unwrap();
+        git(&luis_dir, &["config", "user.name", "Luis"]).unwrap();
+        git(&luis_dir, &["config", "user.email", "luis@example.com"]).unwrap();
+        fs::write(luis_dir.join("riego.kicad_pcb"), "(kicad_pcb (luis))").unwrap();
+        git(&luis_dir, &["commit", "-q", "-am", "Luis's board"]).unwrap();
+        git(&luis_dir, &["push", "-q", "origin", "main"]).unwrap();
+        fs::write(ana_dir.join("riego.kicad_pcb"), "(kicad_pcb (ana))").unwrap();
+        git(&ana_dir, &["commit", "-q", "-am", "Ana's board"]).unwrap();
+
+        versions(&ana, serde_json::json!({"changed": [], "branch": "main", "default": "main"}));
+        assert_eq!(update(&ana).unwrap(), "Some files were changed on both sides: choose which to keep.");
+        let mut keep = std::collections::BTreeMap::new();
+        assert!(keep_one_side(&ana, &keep, false).unwrap_err().contains("every file"));
+        keep.insert("riego.kicad_pcb".to_string(), "theirs".to_string());
+        assert!(keep_one_side(&ana, &keep, false).unwrap().starts_with("Updated."));
+        assert_eq!(fs::read_to_string(ana_dir.join("riego.kicad_pcb")).unwrap(), "(kicad_pcb (luis))");
+        assert_eq!(git(&ana_dir, &["status", "--porcelain"]).unwrap(), "");
+        assert_eq!(update(&ana).unwrap(), "Already up to date.");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
