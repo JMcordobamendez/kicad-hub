@@ -276,6 +276,16 @@ class StatusCommandTest(EngineCase):
         self.assertEqual((v["git"], v["repo"], v["head_message"]), (True, True, "first"))
         self.assertEqual(v["changed"], [{"path": "hw/board.kicad_sch", "what": "Schematic", "how": "changed"}])
         self.assertEqual(v["bom"], {"added": ["C1"], "removed": [], "changed": []})
+        self.assertEqual((v["branch"], v["default"], v["remote"], v["github"], v["upstream"], v["ahead"],
+                          v["conflicts"]), ("main", "main", False, "", "", 0, []))
+        # a change on its own branch, with a GitHub remote: one version ahead of main
+        self.git("switch", "-q", "-c", "move-usb")
+        self.git("remote", "add", "origin", "git@github.com:ana/riego.git")
+        self.git("commit", "-q", "-am", "Add C1")
+        self.assertEqual(self.status()[0], 0)
+        v = self.load(".kicad-hub/status.json")["versions"]
+        self.assertEqual((v["branch"], v["github"], v["ahead"], v["changed"]),
+                         ("move-usb", "https://github.com/ana/riego", 1, []))
 
     def test_outside_a_repository(self):
         self.assertEqual(self.status("--base", "none")[0], 0)

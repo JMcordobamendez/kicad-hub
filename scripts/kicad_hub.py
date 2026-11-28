@@ -943,6 +943,25 @@ def versions(name, reports):
     except OSError:
         porcelain = ""
     info["changed"] = plain.changed_files(porcelain, name)
+    # branches and GitHub, for Start a change, Send for review, Update and Accept change
+    branch = _git_out("rev-parse", "--abbrev-ref", "HEAD") if head else ""
+    info["branch"] = "" if branch == "HEAD" else branch
+    info["default"] = default_base() or "main"
+    url = _git_out("remote", "get-url", "origin")
+    server, repo = github_repo(url)
+    info["remote"] = bool(url)
+    info["github"] = f"{server}/{repo}" if repo else ""
+    upstream = _git_out("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}") if head else ""
+    info["upstream"] = upstream
+    info["ahead"] = info["behind"] = 0
+    if upstream:  # as of the last fetch (Update fetches): no network on every save
+        counts = _git_out("rev-list", "--left-right", "--count", f"{upstream}...HEAD").split()
+        if len(counts) == 2:
+            info["behind"], info["ahead"] = int(counts[0]), int(counts[1])
+    elif head and info["branch"] and info["branch"] != info["default"]:
+        info["ahead"] = len(_git_out("rev-list", f"{info['default']}..HEAD").split())
+    info["conflicts"] = [{"path": p, "what": plain.file_kind(p, name)}
+                         for p in _git_out("diff", "--name-only", "--diff-filter=U").splitlines() if p]
     saved = plain.load_bom(f"{reports}/bom-parts-saved.csv") if head else None
     current = plain.load_bom(f"{reports}/bom-parts.csv")
     if saved is not None and current is not None:

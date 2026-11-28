@@ -173,6 +173,15 @@ h1, h2 { font-family: var(--display); font-weight: 700; margin: 0; }
 .file-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .file-chip { padding: 5px 10px; border-radius: 10px; background: var(--chip); font-size: 13px; }
 .versions .pill { flex: none; min-height: 48px; padding: 0 22px; font-weight: 700; }
+.versions-buttons { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; flex: 1 1 360px; }
+.versions .pill.strong { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.where { color: var(--muted); font-size: 14px; }
+.conflicts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.conflicts li { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 10px 0;
+  border-top: 2px dashed var(--dash); }
+.conflicts .mono { font-size: 12.5px; color: var(--muted); }
+.sides { display: flex; gap: 16px; margin-left: auto; }
+.sides label { display: flex; gap: 6px; align-items: center; min-height: 44px; cursor: pointer; }
 .side-versions { margin: 0 16px; }
 .nav .nav-save { border: 0; background: var(--pad); color: var(--on-pad); font-weight: 700; }
 .side-save { width: 100%; min-height: 48px; font-weight: 700; }
