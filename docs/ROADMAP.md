@@ -69,8 +69,8 @@ flowchart LR
     direction TB
     a1["A · Short GitHub setup<br/>no options, Quickstart, GitHub Desktop"]:::done
     a2["B · One engine<br/>(kicad-hub run, local mode)"]:::done
-    a3["C · KiCad plugin"]:::doing
-    a4["D · Versions and review<br/>without the terminal"]:::todo
+    a3["C · KiCad plugin"]:::done
+    a4["D · Versions and review<br/>without the terminal"]:::done
     a5["E · Desktop app<br/>(Tauri, beside KiCad)"]:::doing
   end
 
@@ -86,7 +86,9 @@ owner's real board. The owner found it unfriendly (a ZIP to install, one button,
 in the browser full of jargon) and commissioned a **desktop app beside KiCad** (phase 7E,
 2026-11-25): the quick check in plain words (`kicad_hub.py status`) and the app's window
 (`app/`), Show in KiCad, Prepare the order (#67–#70) and the Windows installer (#71) are
-merged; phase 7D in the app: Save version merged (#72), the other four actions in review. Left in B: before/after images without PIL, KiBot optional, small things.
+merged; phase 7D done in the app (#72, #73). v1.6.0 published with the installer and the
+plugin (2026-11-28). Next: the owner tries the installer on Windows with a real board
+(Show in KiCad, Send for review against GitHub, KiCad with files changed under it). Left in B: before/after images without PIL, KiBot optional, small things.
 Left in A: the template repository. Then versions without the terminal (D).
 
 **Legend:** green = done · orange = next / in progress · grey = planned ·
@@ -662,7 +664,7 @@ Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per P
       Without Git: a sentence saying to install Git for Windows. Tried for real in the app
       on the example repository. The before/after images of sheets and layers in the
       dialog are left for later (they need the renders, CI-only today)
-- [ ] **Start a change, Send for review, Update, Accept change** (in review, 2026-11-28;
+- [x] **Start a change, Send for review, Update, Accept change** (#73, 2026-11-28;
       owner: pull requests in the browser, "dale"). The app keeps no GitHub token:
       signing in is Git's (Git for Windows asks in the browser), and the pull request is
       created and merged on GitHub's own pages, where its checks show.
