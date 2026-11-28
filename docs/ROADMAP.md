@@ -85,8 +85,8 @@ flowchart LR
 owner's real board. The owner found it unfriendly (a ZIP to install, one button, results
 in the browser full of jargon) and commissioned a **desktop app beside KiCad** (phase 7E,
 2026-11-25): the quick check in plain words (`kicad_hub.py status`) and the app's window
-(`app/`), Show in KiCad and Prepare the order are merged (#67–#70); the Windows
-installer is in review. Left in B: before/after images without PIL, KiBot optional, small things.
+(`app/`), Show in KiCad, Prepare the order (#67–#70) and the Windows installer (#71) are
+merged; phase 7D started in the app with Save version (in review). Left in B: before/after images without PIL, KiBot optional, small things.
 Left in A: the template repository. Then versions without the terminal (D).
 
 **Legend:** green = done · orange = next / in progress · grey = planned ·
@@ -632,7 +632,7 @@ merged only when the owner says; the owner's Windows PC session tries each build
       use `.kicad-hub-base/`). Tried for real in the app on the example: 32 s, prices from
       LCSC and JLCPCB ($29.01 one board, $10.18 each for 100), three parts short for 100
       boards, the package and its via-drill warning
-- [ ] **5 · Installer** (in review, 2026-11-28): `app/scripts/bundle_python.py` puts the
+- [x] **5 · Installer** (#71, 2026-11-28): `app/scripts/bundle_python.py` puts the
       official embeddable Python 3.13 for Windows (SHA-256 checked) in the app, with
       kicad-python and its Windows wheels (31 MB unpacked); `tauri.windows.conf.json`
       ships it. `.github/workflows/app.yml` builds the NSIS installer on a Windows runner
@@ -645,9 +645,24 @@ merged only when the owner says; the owner's Windows PC session tries each build
       installed, else does what it did. Not signed: Windows SmartScreen warns on first run
 
 ### D — Versions and review without the terminal (medium to large, after B and C)
-- [ ] Five actions, in plain words, in the plugin or the local portal: **Save version**
-      (commit; shows the before/after of sheets and layers and the BOM diff first),
-      **Start a change** (branch), **Send for review** (push + PR), **Update** (pull),
+Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per PR.
+
+- [ ] **Save version** (in review, 2026-11-28): `status` now says what changed since the
+      last saved version: the files in plain words ("Board", "Schematic, Power sheet",
+      "3D model · new") and the parts added, removed or changed (the BOM of the last
+      commit, exported once per commit and cached like main's). KiCad's own working files
+      are never listed, even where the repository does not ignore them: its local history
+      (`.history/`, a repository of its own since KiCad 10), backups, locks, autosaves.
+      The app shows "You have changed three files since the last saved version (744cb38)"
+      under the list and a *Save version* button there and in the sidebar; the dialog
+      shows the files and parts and asks "What did you change?"; the core commits exactly
+      those files. Git's name and e-mail are asked once when git has none (kept in that
+      repository's settings). A folder that is not a repository gets *Start keeping
+      versions*: `git init` (branch main), the template's `.gitignore`, a first version.
+      Without Git: a sentence saying to install Git for Windows. Tried for real in the app
+      on the example repository. The before/after images of sheets and layers in the
+      dialog are left for later (they need the renders, CI-only today)
+- [ ] **Start a change** (branch), **Send for review** (push + PR), **Update** (pull),
       **Accept change** (merge the PR on GitHub, only with green checks). The portal on
       GitHub Pages is static and can't touch the files on disk; opening and accepting a
       PR could also live there, through the GitHub API

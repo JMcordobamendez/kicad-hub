@@ -38,6 +38,11 @@ function mockCore(initial) {
         state = { ...state, ordering: "Starting" };
       }
       if (name === "open_package") return null;
+      if (name === "save_version" || name === "keep_versions") {
+        if (window.SAVE_ERRORS && window.SAVE_ERRORS.length) throw window.SAVE_ERRORS.shift();
+        const v = { ...(state.status.versions || {}), repo: true, changed: [], head: "9a1b2c3", head_message: args.message || "First version" };
+        state = { ...state, status: { ...state.status, versions: v } };
+      }
       return state;
     },
     async listen(event, handler) { handlers.push(handler); },
@@ -237,6 +242,56 @@ await test("an order that can't start says why, in the card", async () => {
   await page.click(".order-card [data-act='order']");
   assert.match(await page.textContent(".order-card .said"), /Wait for the check to finish/);
   assert.equal(await page.textContent(".head .headline"), "No errors. Six small things left to tidy up."); // not a failure
+  await page.close();
+});
+
+await test("versions: what changed, Save version asks what and who, then it is saved", async () => {
+  const page = await open(base);
+  assert.equal(await page.textContent(".versions-line"), "You have changed three files since the last saved version (744cb38).");
+  assert.deepEqual(await page.$$eval(".file-chip", (e) => e.map((x) => x.textContent)),
+                   ["Board", "Schematic, Power sheet", "3D model · new"]);
+  assert.equal(await page.textContent(".nav-save"), "Save version · 3 files");   // also always in view
+  await page.click(".versions [data-act='save']");
+  assert.match(await page.textContent(".save-what"), /Parts: 1 added \(C31\), 1 changed \(L2\)\./);
+  if (shots) await page.screenshot({ path: join(shots, "save-dialog.png") });
+  await page.fill("#save-message", "Moved the USB connector");
+  await page.evaluate(() => { window.SAVE_ERRORS = ["identity: Who is saving?"]; });
+  await page.click("[data-act='save-go']");
+  await page.waitForSelector("#save-name");                       // git does not know who: asked once
+  assert.equal(await page.inputValue("#save-message"), "Moved the USB connector");  // kept
+  await page.evaluate((s) => window.pushState({ ...s, checking: true }), base);      // a re-render meanwhile
+  assert.equal(await page.inputValue("#save-message"), "Moved the USB connector");
+  await page.fill("#save-name", "Ana");
+  await page.fill("#save-email", "ana@example.com");
+  await page.click("[data-act='save-go']");
+  await page.waitForSelector(".modal", { state: "detached" });
+  const call = (await page.evaluate(() => window.calls)).at(-1);
+  assert.deepEqual(call, ["save_version", { message: "Moved the USB connector", name: "Ana", email: "ana@example.com" }]);
+  assert.match(await page.textContent(".versions-line"), /Everything is saved as a version \(9a1b2c3: Moved the USB connector\)/);
+  await page.close();
+});
+
+await test("versions: a folder without them, and errors in the dialog", async () => {
+  const status = { ...fixture("status-tidy.json"), versions: { git: true, repo: false } };
+  const page = await open({ ...base, status });
+  assert.match(await page.textContent(".versions-line"), /doesn't keep versions yet/);
+  await page.click("[data-act='keep']");
+  assert.match(await page.textContent(".modal-card h2"), /Start keeping versions/);
+  await page.evaluate(() => { window.SAVE_ERRORS = ["Saving versions needs Git: install Git for Windows"]; });
+  await page.click("[data-act='save-go']");
+  assert.match(await page.textContent(".modal .said"), /needs Git/);
+  await page.keyboard.press("Escape");
+  assert.equal(await page.$(".modal"), null);
+  await page.close();
+});
+
+await test("versions in the strip: one button", async () => {
+  const page = await open(base, 400, 1000);
+  assert.equal(await page.textContent(".side-save"), "Save version · 3 files");
+  assert.equal(await page.isVisible(".versions"), false);
+  await page.click(".side-save");
+  assert.equal(await page.isVisible(".modal-card"), true);
+  if (shots) await page.screenshot({ path: join(shots, "side-save.png"), fullPage: true });
   await page.close();
 });
 

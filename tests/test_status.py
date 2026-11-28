@@ -269,8 +269,18 @@ class StatusCommandTest(EngineCase):
         # the next save: no checkout of main, the same answer
         self.assertEqual(self.status()[0], 0)
         self.assertFalse(os.path.exists(".kicad-hub-base"))
-        self.assertEqual(self.load(".kicad-hub/status.json")["bom"]["added"], ["C1"])
-        self.assertEqual(os.listdir(".kicad-hub/cache"), cached)
+        s = self.load(".kicad-hub/status.json")
+        self.assertEqual(s["bom"]["added"], ["C1"])
+        self.assertEqual(os.listdir(".kicad-hub/cache"), cached)  # main and the saved version: one commit
+        v = s["versions"]
+        self.assertEqual((v["git"], v["repo"], v["head_message"]), (True, True, "first"))
+        self.assertEqual(v["changed"], [{"path": "hw/board.kicad_sch", "what": "Schematic", "how": "changed"}])
+        self.assertEqual(v["bom"], {"added": ["C1"], "removed": [], "changed": []})
+
+    def test_outside_a_repository(self):
+        self.assertEqual(self.status("--base", "none")[0], 0)
+        v = self.load(".kicad-hub/status.json")["versions"]
+        self.assertFalse(v["repo"])
 
     def test_a_failure_is_written_too(self):
         os.environ["FAKE_FAIL"] = "1"
@@ -326,6 +336,29 @@ class OrderTest(unittest.TestCase):
         o = status.order(self.tmp.name)
         self.assertNotIn("cost", o)
         self.assertEqual(o["state"], "done")
+
+
+class VersionsTest(unittest.TestCase):
+    def test_what_each_file_is(self):
+        self.assertEqual(status.file_kind("hw/riego.kicad_pcb", "riego"), "Board")
+        self.assertEqual(status.file_kind("hw/riego.kicad_sch", "riego"), "Schematic")
+        self.assertEqual(status.file_kind("hw/Power.kicad_sch", "riego"), "Schematic, Power sheet")
+        self.assertEqual(status.file_kind("hw/lib/3d/L1.step"), "3D model")
+        self.assertEqual(status.file_kind("hw/fp-lib-table"), "Library list")
+        self.assertEqual(status.file_kind("hw/kicad-hub-requirements.yaml"), "Requirements")
+        self.assertEqual(status.file_kind("tools/x.bin"), "Other file")
+
+    def test_changed_files_from_git(self):
+        z = " M hw/riego.kicad_pcb\0?? hw/Power.kicad_sch\0D  old.kicad_sym\0R  new.kicad_mod\0old.kicad_mod\0"
+        self.assertEqual(status.changed_files(z, "riego"), [
+            {"path": "hw/Power.kicad_sch", "what": "Schematic, Power sheet", "how": "new"},
+            {"path": "hw/riego.kicad_pcb", "what": "Board", "how": "changed"},
+            {"path": "new.kicad_mod", "what": "Footprint", "how": "changed"},
+            {"path": "old.kicad_sym", "what": "Symbol library", "how": "deleted"}])
+        self.assertEqual(status.changed_files(""), [])
+        kicad_own = ("?? .history/\0?? hw/board-backups/board-2026.zip\0?? hw/~board.kicad_pcb.lck\0"
+                     "?? hw/_autosave-board.kicad_sch\0?? hw/fp-info-cache\0 M hw/board.kicad_pcb\0")
+        self.assertEqual([f["path"] for f in status.changed_files(kicad_own)], ["hw/board.kicad_pcb"])
 
 
 class LinkCacheTest(unittest.TestCase):

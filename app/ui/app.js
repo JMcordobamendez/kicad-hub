@@ -25,6 +25,7 @@ const core = (() => {
 let state = null;
 let notice = null; // {ok, message, id}: the answer of the last Show in KiCad
 let orderNote = ""; // why Prepare the order or Show the fab package could not start
+let saving = null; // the Save version dialog: {message, name, email, who, error, busy}
 
 function esc(text) {
   return String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -206,6 +207,103 @@ function sideOrder() {
     ${orderNote ? `<span class="said bad">${esc(orderNote)}</span>` : ""}</div>`;
 }
 
+// --- versions ---------------------------------------------------------------------------------
+
+function plural(n, one, many) { return `${n} ${n === 1 ? one : many || one + "s"}`; }
+
+function versionsInfo() {
+  return (state.status && state.status.versions) || null;
+}
+
+function versionsStrip() {
+  const v = versionsInfo();
+  if (!v) return "";
+  let text, button = "", chips = "";
+  if (!v.git) {
+    text = "Saving versions needs Git: install Git for Windows (git-scm.com), then open the app again.";
+  } else if (!v.repo) {
+    text = "This folder doesn't keep versions yet. Keep one each time the board is worth going back to.";
+    button = `<button type="button" class="pill" data-act="keep">Start keeping versions</button>`;
+  } else if (!(v.changed || []).length) {
+    text = v.head ? `Everything is saved as a version (${v.head}: ${v.head_message}).` : "Nothing to save yet.";
+  } else {
+    const n = v.changed.length;
+    text = v.head ? `You have changed ${words(n)} ${n === 1 ? "file" : "files"} since the last saved version (${v.head}).`
+      : `${plural(n, "file")} to save as the first version.`;
+    chips = `<div class="file-chips">${v.changed.slice(0, 8).map((f) =>
+      `<span class="file-chip" title="${esc(f.path)}">${esc(f.what)}${f.how !== "changed" ? ` · ${esc(f.how)}` : ""}</span>`).join("")}
+      ${n > 8 ? `<span class="file-chip">+${n - 8}</span>` : ""}</div>`;
+    button = `<button type="button" class="pill" data-act="save">Save version</button>`;
+  }
+  return `<section class="versions full-only" aria-label="Versions"><div class="versions-text">
+    <span class="versions-line">${esc(text)}</span>${chips}</div>${button}</section>`;
+}
+
+function navSave() { // always in view, however long the list
+  const v = versionsInfo();
+  if (!v || !v.repo || !(v.changed || []).length) return "";
+  return `<button type="button" class="pill nav-save" data-act="save">Save version · ${plural(v.changed.length, "file")}</button>`;
+}
+
+function sideSave() {
+  const v = versionsInfo();
+  if (!v || !v.repo || !(v.changed || []).length) return "";
+  return `<button type="button" class="pill side-save" data-act="save">Save version · ${plural(v.changed.length, "file")}</button>`;
+}
+
+function bomSince(v) {
+  const b = v.bom;
+  if (!b) return "";
+  const bits = [];
+  if (b.added.length) bits.push(`${b.added.length} added (${b.added.slice(0, 6).join(", ")}${b.added.length > 6 ? "…" : ""})`);
+  if (b.removed.length) bits.push(`${b.removed.length} removed (${b.removed.slice(0, 6).join(", ")}${b.removed.length > 6 ? "…" : ""})`);
+  if (b.changed.length) bits.push(`${b.changed.length} changed (${b.changed.slice(0, 6).join(", ")}${b.changed.length > 6 ? "…" : ""})`);
+  return bits.length ? `Parts: ${bits.join(", ")}.` : "No parts added, removed or changed.";
+}
+
+function saveDialog() {
+  if (!saving) return "";
+  const v = versionsInfo() || {};
+  const first = saving.first;
+  const files = (v.changed || []).map((f) => `<li title="${esc(f.path)}"><strong>${esc(f.what)}</strong>
+    <span class="muted">${esc(f.how)} · <span class="mono">${esc(f.path.split("/").pop())}</span></span></li>`).join("");
+  return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="save-title"><div class="modal-card">
+    <h2 id="save-title">${first ? "Start keeping versions" : "Save this version"}</h2>
+    ${first ? `<p class="muted">The folder becomes a Git repository with the current files as its first version.</p>`
+      : `<div class="save-what"><ul>${files}</ul>${v.bom ? `<p>${esc(bomSince(v))}</p>` : ""}</div>
+      <label class="field"><span>What did you change?</span>
+        <textarea id="save-message" rows="2" placeholder="e.g. Moved the USB connector and fixed the power LED">${esc(saving.message || "")}</textarea></label>`}
+    ${saving.who ? `<p class="muted">Git writes a name and an e-mail in each version. Asked once, kept in this project.</p>
+      <label class="field"><span>Your name</span><input id="save-name" value="${esc(saving.name || "")}" autocomplete="name"></label>
+      <label class="field"><span>Your e-mail</span><input id="save-email" type="email" value="${esc(saving.email || "")}" autocomplete="email"></label>` : ""}
+    ${saving.error ? `<p class="said bad" role="alert">${esc(saving.error)}</p>` : ""}
+    <div class="modal-buttons"><button type="button" class="pill" data-act="save-cancel">Cancel</button>
+      <button type="button" class="pill primary" data-act="save-go" ${saving.busy ? "disabled" : ""}>
+        ${saving.busy ? "Saving…" : first ? "Start keeping versions" : "Save version"}</button></div>
+  </div></div>`;
+}
+
+async function saveGo() {
+  const val = (id) => { const el = document.getElementById(id); return el ? el.value : undefined; };
+  saving = { ...saving, message: val("save-message") ?? saving.message, name: val("save-name") ?? saving.name,
+             email: val("save-email") ?? saving.email, busy: true, error: "" };
+  render();
+  const args = { name: saving.who ? saving.name : null, email: saving.who ? saving.email : null };
+  try {
+    const next = saving.first ? await core.invoke("keep_versions", args)
+      : await core.invoke("save_version", { message: saving.message || "", ...args });
+    saving = null;
+    if (next && typeof next === "object") state = next;
+  } catch (e) {
+    const text = String(e && e.message ? e.message : e);
+    const who = text.startsWith("identity:");
+    saving = { ...saving, busy: false, who: saving.who || who, error: who ? "" : text };
+  }
+  render();
+  const focus = document.getElementById(saving && saving.who && !saving.name ? "save-name" : "save-message");
+  if (focus) focus.focus();
+}
+
 // --- screens --------------------------------------------------------------------------------
 
 function welcome() {
@@ -230,6 +328,7 @@ function project() {
       ${themePicker("nav")}
       <p class="watching"><span class="dot"></span><span>Watching your project folder. Each time you save in KiCad,
         it gets checked again.</span></p>
+      ${navSave()}
       <button type="button" class="pill on-mask" data-act="side">Beside KiCad</button>
       <button type="button" class="pill on-mask" data-act="choose">Another project</button>
     </div>
@@ -253,6 +352,8 @@ function project() {
     <div class="side-only">${summary(s)}</div>
     <div class="columns">${rowsCard(s)}<div class="full-only order-col">${orderCard()}</div></div>
     ${sideOrder()}
+    ${versionsStrip()}
+    <div class="side-only side-versions">${sideSave()}</div>
     <div class="side-foot side-only">${themePicker("side")}</div>
   </main>`;
 }
@@ -267,7 +368,15 @@ function render() {
   if (!state) return;
   document.documentElement.dataset.theme = state.theme in THEMES ? state.theme : "green";
   root.classList.toggle("checking", !!state.checking);
-  root.innerHTML = state.project ? project() : welcome();
+  if (saving) { // keep what was typed: a check ending re-renders the page under the dialog
+    for (const [id, key] of [["save-message", "message"], ["save-name", "name"], ["save-email", "email"]]) {
+      const el = document.getElementById(id);
+      if (el) saving[key] = el.value;
+    }
+  }
+  const focused = document.activeElement && document.activeElement.id;
+  root.innerHTML = state.project ? project() + saveDialog() : welcome();
+  if (focused && saving) { const el = document.getElementById(focused); if (el) el.focus(); }
 }
 
 // --- actions --------------------------------------------------------------------------------
@@ -292,6 +401,13 @@ document.addEventListener("click", (ev) => {
   } else if (el.dataset.act === "choose") act("choose_project");
   else if (el.dataset.act === "check") act("check_now");
   else if (el.dataset.act === "order") orderAct("prepare_order");
+  else if (el.dataset.act === "save" || el.dataset.act === "keep") {
+    saving = { first: el.dataset.act === "keep", message: "" };
+    render();
+    const box = document.getElementById("save-message");
+    if (box) box.focus();
+  } else if (el.dataset.act === "save-cancel") { saving = null; render(); }
+  else if (el.dataset.act === "save-go") saveGo();
   else if (el.dataset.act === "package") orderAct("open_package");
   else if (el.dataset.act === "side") act("set_mode", { mode: "side" });
   else if (el.dataset.act === "full") act("set_mode", { mode: "full" });
@@ -334,3 +450,7 @@ async function showInKiCad(id) {
   await core.listen("state", (event) => { state = event.payload; render(); });
   await act("get_state");
 })();
+
+document.addEventListener("keydown", (ev) => {
+  if (saving && ev.key === "Escape") { saving = null; render(); }
+});

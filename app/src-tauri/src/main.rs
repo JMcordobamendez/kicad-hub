@@ -128,9 +128,39 @@ fn quiet(cmd: &mut Command) -> &mut Command {
     cmd
 }
 
+/// git: on the PATH, else where Git for Windows installs it.
+fn git_bin() -> PathBuf {
+    #[cfg(windows)]
+    for base in ["ProgramFiles", "ProgramW6432", "LOCALAPPDATA"] {
+        if let Some(b) = std::env::var_os(base) {
+            let sub = if base == "LOCALAPPDATA" { "Programs\\Git\\cmd\\git.exe" } else { "Git\\cmd\\git.exe" };
+            let c = Path::new(&b).join(sub);
+            if c.is_file() && Command::new("git").arg("--version").output().is_err() {
+                return c;
+            }
+        }
+    }
+    PathBuf::from("git")
+}
+
+/// Run git in a folder; its output, or its last error line in plain text.
+fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let out = quiet(Command::new(git_bin()).arg("-C").arg(dir).args(args))
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|_| "Saving versions needs Git: install Git for Windows (git-scm.com), then try again.".to_string())?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    } else {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let last = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("git failed").trim().to_string();
+        Err(last.trim_start_matches("fatal: ").trim_start_matches("error: ").to_string())
+    }
+}
+
 /// The top of the git repository the folder is in, else the folder itself (as the plugin).
 fn work_folder(dir: &Path) -> PathBuf {
-    let out = quiet(Command::new("git").arg("-C").arg(dir).args(["rev-parse", "--show-toplevel"]))
+    let out = quiet(Command::new(git_bin()).arg("-C").arg(dir).args(["rev-parse", "--show-toplevel"]))
         .stdin(Stdio::null())
         .output();
     if let Ok(out) = out {
@@ -512,6 +542,90 @@ fn prepare_order(app: AppHandle, shared: State<Shared>) -> Result<View, String> 
     Ok(v)
 }
 
+/// The name and e-mail git writes in each version; asked once and kept in this repository's
+/// settings (not the computer's).
+fn identity(work: &Path, name: Option<String>, email: Option<String>) -> Result<(), String> {
+    for (key, value) in [("user.name", name), ("user.email", email)] {
+        if let Some(v) = value.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+            git(work, &["config", key, &v])?;
+        }
+    }
+    let known = |key: &str| git(work, &["config", key]).map(|v| !v.is_empty()).unwrap_or(false);
+    if known("user.name") && known("user.email") {
+        Ok(())
+    } else {
+        Err("identity: Who is saving? Git writes a name and an e-mail in each version.".into())
+    }
+}
+
+/// Save version: commit the files status.json lists as changed, with the user's sentence.
+fn save(project: &Project, message: &str, name: Option<String>, email: Option<String>) -> Result<(), String> {
+    let message = message.trim();
+    if message.is_empty() {
+        return Err("Say in a few words what you changed.".into());
+    }
+    let work = Path::new(&project.work);
+    identity(work, name, email)?;
+    let status = read_status(project).ok_or("Wait for the check to finish.")?;
+    let paths: Vec<String> = status
+        .pointer("/versions/changed")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|f| f.get("path").and_then(Value::as_str).map(str::to_string)).collect())
+        .unwrap_or_default();
+    if paths.is_empty() {
+        return Err("Nothing has changed since the last saved version.".into());
+    }
+    let mut add = vec!["add", "-A", "--"];
+    add.extend(paths.iter().map(String::as_str));
+    git(work, &add)?;
+    git(work, &["commit", "-q", "-m", message])?;
+    Ok(())
+}
+
+const GITIGNORE: &str = include_str!("../../../template/.gitignore");
+
+/// Start keeping versions: a git repository in the project folder (branch main), the
+/// template's .gitignore when there is none, and the first version.
+fn start_versions(project: &Project, name: Option<String>, email: Option<String>) -> Result<(), String> {
+    let dir = Path::new(&project.dir);
+    if dir.join(".git").exists() {
+        return Err("This folder already keeps versions.".into());
+    }
+    git(dir, &["init", "-q", "-b", "main"])?;
+    identity(dir, name, email)?;
+    if !dir.join(".gitignore").exists() {
+        fs::write(dir.join(".gitignore"), GITIGNORE).map_err(|e| e.to_string())?;
+    }
+    git(dir, &["add", "-A"])?;
+    git(dir, &["commit", "-q", "-m", "First version"])?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn save_version(app: AppHandle, shared: State<'_, Shared>, message: String, name: Option<String>,
+                      email: Option<String>) -> Result<View, String> {
+    let shared: Shared = shared.inner().clone();
+    let project = shared.lock().unwrap().project.clone().ok_or("Choose a project first.")?;
+    if shared.lock().unwrap().checking {
+        return Err("Wait for the check to finish, then save.".into());
+    }
+    save(&project, &message, name, email)?;
+    check(&app, &shared); // the list of changed files is now empty
+    let v = view(&shared.lock().unwrap());
+    Ok(v)
+}
+
+#[tauri::command]
+async fn keep_versions(app: AppHandle, shared: State<'_, Shared>, name: Option<String>,
+                       email: Option<String>) -> Result<View, String> {
+    let shared: Shared = shared.inner().clone();
+    let project = shared.lock().unwrap().project.clone().ok_or("Choose a project first.")?;
+    start_versions(&project, name, email)?;
+    open_project(&app, &shared, Path::new(&project.dir))?; // the repository is the work folder now
+    let v = view(&shared.lock().unwrap());
+    Ok(v)
+}
+
 #[tauri::command]
 fn open_package(shared: State<Shared>) -> Result<(), String> {
     let project = shared.lock().unwrap().project.clone().ok_or("Choose a project first.")?;
@@ -664,7 +778,8 @@ fn main() {
             ticker(handle, shared.clone());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_state, choose_project, check_now, prepare_order, open_package, set_theme,
+        .invoke_handler(tauri::generate_handler![get_state, choose_project, check_now, prepare_order, open_package, save_version,
+                                                 keep_versions, set_theme,
                                                  set_mode, show_in_kicad])
         .run(tauri::generate_context!())
         .expect("kicad-hub could not start");
@@ -688,6 +803,47 @@ mod tests {
         // the project may itself live under a hidden folder or one named like a backup
         assert!(matters(Path::new("/home/me/.boards/x-backups/riego/board.kicad_pcb"),
                         Path::new("/home/me/.boards/x-backups/riego")));
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("kicad-hub-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn project_in(dir: &Path) -> Project {
+        fs::write(dir.join("riego.kicad_pro"), "{}").unwrap();
+        fs::write(dir.join("riego.kicad_pcb"), "(kicad_pcb)").unwrap();
+        resolve(dir).unwrap()
+    }
+
+    #[test]
+    fn start_keeping_versions_saves_the_first() {
+        let dir = tmp("start");
+        let p = project_in(&dir);
+        start_versions(&p, Some("Ana".into()), Some("ana@example.com".into())).unwrap();
+        assert_eq!(git(&dir, &["log", "-1", "--format=%s %an"]).unwrap(), "First version Ana");
+        assert!(fs::read_to_string(dir.join(".gitignore")).unwrap().contains("*-backups/"));
+        assert!(start_versions(&p, None, None).unwrap_err().contains("already"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_version_commits_the_changed_files() {
+        let dir = tmp("save");
+        let p = project_in(&dir);
+        start_versions(&p, Some("Ana".into()), Some("ana@example.com".into())).unwrap();
+        let p = resolve(&dir).unwrap();
+        fs::write(dir.join("riego.kicad_pcb"), "(kicad_pcb (moved))").unwrap();
+        fs::create_dir_all(dir.join(OUT)).unwrap();
+        let status = serde_json::json!({"versions": {"changed": [{"path": "riego.kicad_pcb"}]}});
+        fs::write(dir.join(OUT).join("status.json"), status.to_string()).unwrap();
+        assert!(save(&p, "  ", None, None).unwrap_err().contains("what you changed"));
+        save(&p, "Moved the USB connector", None, None).unwrap();
+        assert_eq!(git(&dir, &["log", "-1", "--format=%s"]).unwrap(), "Moved the USB connector");
+        assert_eq!(git(&dir, &["status", "--porcelain", "--", "riego.kicad_pcb"]).unwrap(), "");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -11,6 +11,11 @@ the right-hand side of the screen. Five themes.
 Roadmap phase 7E. **Preview**: the quick check, the window, *Show in KiCad* and *Prepare
 the order* work; the Windows installer (with its own Python) comes next.
 
+**Save version** keeps a version of the project (a git commit) with a sentence of what
+changed: the window lists the files changed since the last version, in plain words, and
+the parts added, removed or changed. A folder that is not a git repository yet gets
+*Start keeping versions*. Needs Git (Git for Windows).
+
 **Prepare the order** runs the slow steps (`kicad_hub.py run --skip portal`: datasheet
 links, prices and stock, the fab package, requirements, report; about three minutes on a
 large board) and shows the cost per board for each batch, the parts short on stock, the
