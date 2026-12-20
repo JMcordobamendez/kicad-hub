@@ -76,6 +76,7 @@ import zipfile
 # The scripts beside this one, also with an embedded Python (the desktop app's on Windows),
 # whose ._pth file leaves the script's own folder out of the import path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import board_view
 import bom_virtual
 import detect
 import kicad
@@ -914,6 +915,24 @@ def cached_base_bom(k, folder, name, reports, labels, base, out):
     return parts
 
 
+BOARD_VIEW = "board-view.json"  # in <out>/quick/: the board drawn for the app's Parts view
+
+
+def board_drawing(folder, name, reports):
+    """<reports>/board-view.json: the board and the grouped BOM, for the app's Parts view
+    (see board_view.py). A board that can't be drawn only leaves the view empty."""
+    pcb = f"{folder}/{name}.kicad_pcb"
+    target = f"{reports}/{BOARD_VIEW}"
+    if not os.path.isfile(pcb):
+        _remove(target)
+        return
+    try:
+        board_view.write(target, board_view.view(pcb, f"{reports}/bom-parts.csv"))  # compact: thousands of pads
+    except (OSError, ValueError, IndexError, TypeError) as e:
+        print(f"::warning::The board could not be drawn for the Parts view: {e}", file=sys.stderr)
+        _remove(target)
+
+
 def saved_bom(k, folder, name, reports, labels, out):
     """<reports>/bom-parts-saved.csv: the BOM of the last saved version (HEAD), cached per
     commit like main's. False when there is no saved version yet."""
@@ -997,6 +1016,7 @@ def cmd_status(args):
             fab = (args.fab_profile, plain.load_json(f"{reports}/drc-fab.json"))
         labels = bom_labels(args.required_fields)
         boms(k, folder, name, reports, labels, [])
+        board_drawing(folder, name, reports)
         saved_bom(k, folder, name, reports, labels, args.out)  # first: it reuses bom-parts-base.csv
         compared = cached_base_bom(k, folder, name, reports, labels, base, args.out) if base else None
         found = None

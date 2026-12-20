@@ -252,6 +252,8 @@ class StatusCommandTest(EngineCase):
         self.assertRegex(s["checked_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d([+-]\d\d:\d\d|Z)$")  # for JavaScript's Date
         self.assertIn("No errors.", out)
         self.assertTrue(os.path.isfile(".kicad-hub/quick/erc.json"))      # apart from `run`'s reports
+        drawn = self.load(".kicad-hub/quick/board-view.json")              # the app's Parts view
+        self.assertEqual(sorted(f["ref"] for f in drawn["footprints"]), ["J2", "TP2", "U1"])
         self.assertFalse(os.path.exists(".kicad-hub/reports"))
         self.assertFalse(os.path.exists(".kicad-hub/datasheets"))          # the quick check copies nothing
 

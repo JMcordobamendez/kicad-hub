@@ -29,6 +29,7 @@ let saving = null; // the Save version dialog: {message, name, email, who, error
 let naming = null; // the Start a change dialog: {name, error}
 let versionsNote = null; // {ok, message}: the answer of the last version action
 let versionsBusy = false;
+let view = "status"; // the section shown: "status" or "parts"
 
 function esc(text) {
   return String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -380,6 +381,190 @@ async function saveGo() {
   if (focus) focus.focus();
 }
 
+// --- parts: the BOM on the board ---------------------------------------------------------------
+
+let board = null; // board-view.json of the last check: {bbox, edges, footprints, bom}
+let boardFor = undefined; // the check (checked_at) it was read after
+let partsSide = "F";
+let partsHover = null; // index of the BOM line under the pointer
+let partsPinned = null; // index of the BOM line clicked
+let partsFilter = "";
+let placed = new Set(); // BOM lines ticked as placed (hand assembly), per project, on this computer
+
+const groupKey = (g) => g.refs.join(",");
+
+function placedStore() {
+  return "kh-placed:" + ((state.project && state.project.dir) || "");
+}
+
+function loadPlaced() {
+  try { return new Set(JSON.parse(localStorage.getItem(placedStore()) || "[]")); } catch (e) { return new Set(); }
+}
+
+function savePlaced() {
+  try { localStorage.setItem(placedStore(), JSON.stringify([...placed])); } catch (e) { /* not kept: fine */ }
+}
+
+async function loadBoard() {
+  const key = (state.status && state.status.checked_at) || null;
+  if (boardFor === key) return;
+  boardFor = key;
+  try { board = await core.invoke("get_board"); } catch (e) { board = null; }
+  placed = loadPlaced();
+  render();
+}
+
+function sideCount(side) {
+  const fitted = new Set((board.bom || []).filter((g) => !g.dnp).flatMap((g) => g.refs));
+  return board.footprints.filter((f) => f.side === side && fitted.has(f.ref)).length;
+}
+
+function partsMain() {
+  if (core) loadBoard();
+  const head = `<header class="parts-head"><div><h1 class="parts-title">Where each part goes</h1>
+    <p class="muted">Point at a line and its parts light up on the board. Click a part on the board to find its line.</p></div></header>`;
+  if (!board) {
+    return head + `<section class="card"><p class="empty">${state.checking ? "Drawing the board…" :
+      "The board appears after the first check of a project with a board."}</p></section>`;
+  }
+  const groups = board.bom || [];
+  const fitted = groups.filter((g) => !g.dnp);
+  const total = fitted.reduce((n, g) => n + g.qty, 0);
+  const done = fitted.filter((g) => placed.has(groupKey(g))).reduce((n, g) => n + g.qty, 0);
+  const controls = `<div class="parts-controls">
+    <div class="seg" role="group" aria-label="Side of the board">
+      <button type="button" data-side="F" aria-pressed="${partsSide === "F"}">Top · ${sideCount("F")}</button>
+      <button type="button" data-side="B" aria-pressed="${partsSide === "B"}">Bottom · ${sideCount("B")}</button></div>
+    <input type="search" id="parts-filter" placeholder="Find a part: R5, 10k, USB…" value="${esc(partsFilter)}" aria-label="Find a part">
+    <span class="placed-count">${total ? `Placed ${done} of ${total}` : ""}</span>
+    ${done ? `<button type="button" class="pill soft" data-act="unplace">Start again</button>` : ""}</div>`;
+  const row = (g, i) => `<tr class="g-row${g.dnp ? " dnp" : ""}${placed.has(groupKey(g)) ? " placed" : ""}" data-g="${i}">
+      <td>${g.dnp ? "" : `<input type="checkbox" data-place="${i}" aria-label="${esc(g.refs.join(", "))} placed" ${placed.has(groupKey(g)) ? "checked" : ""}>`}</td>
+      <td class="refs">${esc(g.refs.join(" "))}</td>
+      <td class="val">${esc(g.value)}${g.footprint ? `<span class="fpname">${esc(g.footprint)}</span>` : ""}</td>
+      <td class="qty">${g.qty}</td>
+      <td><button type="button" class="pill soft show-parts" data-g="${i}" aria-label="Show ${esc(g.refs.join(", "))} in KiCad">KiCad</button></td></tr>`;
+  const lines = groups.map((g, i) => [g, i]);
+  const table = `<table class="bom-table"><thead><tr><th><span class="sr">Placed</span></th><th>Parts</th>
+      <th>Value · footprint</th><th class="qty">Qty</th><th></th></tr></thead><tbody>
+      ${lines.filter(([g]) => !g.dnp).map(([g, i]) => row(g, i)).join("")}
+      ${groups.some((g) => g.dnp) ? `<tr class="sep"><td colspan="5">Not fitted</td></tr>` +
+        lines.filter(([g]) => g.dnp).map(([g, i]) => row(g, i)).join("") : ""}</tbody></table>`;
+  const said = partsNote ? `<p class="said ${partsNote.ok ? "good" : "bad"}" role="status">${esc(partsNote.message)}</p>` : "";
+  return head + controls + `<div class="parts"><div class="board-panel">${boardSvg()}</div>
+    <div class="bom-panel">${said}${table}</div></div>`;
+}
+
+let partsNote = null;
+
+function padSvg(p) {
+  const cls = `cu${p.hole ? " hole" : ""}${p.n === "1" || p.n === "A1" ? " pin1" : ""}`; // not "pad": the indicators' class
+  if (p.shape === "circle") return `<circle class="${cls}" cx="${p.x}" cy="${p.y}" r="${p.w / 2}"/>`;
+  const m = Math.min(p.w, p.h);
+  const rx = p.shape === "oval" ? m / 2 : p.shape === "roundrect" ? m * (p.rr || 0.25) : 0;
+  return `<rect class="${cls}" x="${p.x - p.w / 2}" y="${p.y - p.h / 2}" width="${p.w}" height="${p.h}" rx="${rx}"` +
+    (p.a ? ` transform="rotate(${-p.a} ${p.x} ${p.y})"` : "") + "/>";
+}
+
+function boardSvg() {
+  const [x0, y0, x1, y1] = board.bbox;
+  const w = x1 - x0, h = y1 - y0, m = Math.max(w, h) * 0.04;
+  const flip = partsSide === "B" ? ` transform="translate(${x0 + x1} 0) scale(-1 1)"` : "";
+  const fps = board.footprints.map((f) => {
+    const here = f.side === partsSide;
+    const pads = f.pads.filter((p) => here || p.both);
+    if (!pads.length && !here) return "";
+    return `<g class="fp ${here ? "here" : "away"}" data-ref="${esc(f.ref)}"><title>${esc(f.ref)} · ${esc(f.value)}</title>
+      ${here ? f.court.map((d) => `<path class="court" d="${d}"/>`).join("") : ""}${pads.map(padSvg).join("")}</g>`;
+  }).join("");
+  return `<svg class="pcb" viewBox="${x0 - m} ${y0 - m} ${w + 2 * m} ${h + 2 * m}" role="img"
+    aria-label="The board seen from the ${partsSide === "B" ? "bottom (mirrored)" : "top"}">
+    <g${flip}><path class="pcb-shape" d="${board.edges.join(" ")}" fill-rule="evenodd"/>${fps}</g>
+    <g class="labels"></g></svg>`;
+}
+
+/** Light up the parts of the BOM line under the pointer (or clicked), mark those placed. */
+function applyParts() {
+  const svg = document.querySelector(".pcb");
+  if (!svg || !board) return;
+  const g = partsHover !== null ? board.bom[partsHover] : partsPinned !== null ? board.bom[partsPinned] : null;
+  const lit = new Set(g ? g.refs : []);
+  const done = new Set(board.bom.filter((b) => placed.has(groupKey(b))).flatMap((b) => b.refs));
+  svg.classList.toggle("dim", lit.size > 0);
+  svg.querySelectorAll(".fp").forEach((el) => {
+    el.classList.toggle("hl", lit.has(el.dataset.ref));
+    el.classList.toggle("done", done.has(el.dataset.ref));
+  });
+  document.querySelectorAll(".g-row").forEach((el) => {
+    el.classList.toggle("hl", partsHover === +el.dataset.g || partsPinned === +el.dataset.g);
+  });
+  // labels, outside the mirrored group so they read the right way round
+  const [x0, , x1] = board.bbox;
+  const size = Math.max(x1 - x0, board.bbox[3] - board.bbox[1]) * 0.028;
+  svg.querySelector(".labels").innerHTML = board.footprints.filter((f) => lit.has(f.ref) && f.side === partsSide)
+    .map((f) => {
+      const cx = (f.bbox[0] + f.bbox[2]) / 2, cy = (f.bbox[1] + f.bbox[3]) / 2;
+      const x = partsSide === "B" ? x0 + x1 - cx : cx;
+      return `<text x="${x}" y="${cy}" font-size="${size}">${esc(f.ref)}</text>`;
+    }).join("");
+  const filter = partsFilter.trim().toLowerCase();
+  document.querySelectorAll(".g-row").forEach((el) => {
+    const b = board.bom[+el.dataset.g];
+    const text = [b.refs.join(" "), b.value, b.footprint, b.mpn, b.lcsc].join(" ").toLowerCase();
+    el.hidden = !!filter && !filter.split(/\s+/).every((w) => text.includes(w) || b.refs.some((r) => r.toLowerCase() === w));
+  });
+}
+
+function partsSideOf(g) {
+  const sides = new Set(board.footprints.filter((f) => g.refs.includes(f.ref)).map((f) => f.side));
+  return sides.has(partsSide) || !sides.size ? partsSide : [...sides][0];
+}
+
+document.addEventListener("mouseover", (ev) => {
+  if (view !== "parts" || !board) return;
+  const row = ev.target.closest(".g-row");
+  const fp = ev.target.closest(".fp");
+  const next = row ? +row.dataset.g : fp ? board.bom.findIndex((b) => b.refs.includes(fp.dataset.ref)) : null;
+  const value = next === -1 ? null : next;
+  if (value !== partsHover) { partsHover = value; applyParts(); }
+});
+
+document.addEventListener("click", (ev) => {
+  if (view !== "parts" || !board) return;
+  if (ev.target.closest("input, button")) return;
+  const row = ev.target.closest(".g-row");
+  const fp = ev.target.closest(".fp");
+  if (row) {
+    const i = +row.dataset.g;
+    partsPinned = partsPinned === i ? null : i;
+    const side = partsSideOf(board.bom[i]);
+    if (side !== partsSide) { partsSide = side; render(); }
+    applyParts();
+  } else if (fp) {
+    const i = board.bom.findIndex((b) => b.refs.includes(fp.dataset.ref));
+    if (i < 0) return;
+    partsPinned = i;
+    applyParts();
+    const el = document.querySelector(`.g-row[data-g="${i}"]`);
+    if (el) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+});
+
+document.addEventListener("change", (ev) => {
+  const box = ev.target.closest("[data-place]");
+  if (!box || !board) return;
+  const key = groupKey(board.bom[+box.dataset.place]);
+  if (box.checked) placed.add(key); else placed.delete(key);
+  savePlaced();
+  render();
+});
+
+document.addEventListener("input", (ev) => {
+  if (ev.target.id !== "parts-filter") return;
+  partsFilter = ev.target.value;
+  applyParts();
+});
+
 // --- screens --------------------------------------------------------------------------------
 
 function welcome() {
@@ -399,7 +584,7 @@ function project() {
   return `
   <nav class="nav full-only" aria-label="Sections">
     <span class="brand"><span class="brand-pad"></span><span class="brand-name">kicad-hub</span></span>
-    <div class="sections"><button type="button" class="section" aria-current="page">Status</button></div>
+    <div class="sections">${sectionButtons("section")}</div>
     <div class="nav-bottom">
       ${themePicker("nav")}
       <p class="watching"><span class="dot"></span><span>Watching your project folder. Each time you save in KiCad,
@@ -410,6 +595,18 @@ function project() {
     </div>
   </nav>
   <main class="main">
+    <div class="side-tabs side-only" role="tablist">${sectionButtons("tab")}</div>
+    ${view === "parts" ? partsMain() : statusMain(s)}
+  </main>`;
+}
+
+function sectionButtons(cls) {
+  return [["status", "Status"], ["parts", "Parts"]].map(([key, label]) =>
+    `<button type="button" class="${cls}" data-view="${key}" ${view === key ? 'aria-current="page"' : ""}>${label}</button>`).join("");
+}
+
+function statusMain(s) {
+  return `
     <header class="side-head side-only">
       <div class="side-top"><span class="meta">${meta(s)}</span>
         <button type="button" class="round" data-act="full" aria-label="Open the full window">${EXPAND}</button></div>
@@ -430,8 +627,7 @@ function project() {
     ${sideOrder()}
     ${versionsStrip()}
     <div class="side-only side-versions">${sideSave()}</div>
-    <div class="side-foot side-only">${themePicker("side")}</div>
-  </main>`;
+    <div class="side-foot side-only">${themePicker("side")}</div>`;
 }
 
 function render() {
@@ -453,7 +649,11 @@ function render() {
   const focused = document.activeElement && document.activeElement.id;
   if (naming) { const el = document.getElementById("change-name"); if (el) naming.name = el.value; }
   root.innerHTML = state.project ? project() + saveDialog() + changeDialog() + conflictDialog() : welcome();
-  if (focused && (saving || naming)) { const el = document.getElementById(focused); if (el) el.focus(); }
+  if (focused && (saving || naming || focused === "parts-filter")) {
+    const el = document.getElementById(focused);
+    if (el) { el.focus(); if (focused === "parts-filter") el.setSelectionRange(el.value.length, el.value.length); }
+  }
+  if (view === "parts") applyParts();
 }
 
 // --- actions --------------------------------------------------------------------------------
@@ -477,6 +677,10 @@ document.addEventListener("click", (ev) => {
     act("set_theme", { theme: el.dataset.theme });
   } else if (el.dataset.act === "choose") act("choose_project");
   else if (el.dataset.act === "check") act("check_now");
+  else if (el.dataset.view) { view = el.dataset.view; partsHover = null; render(); window.scrollTo(0, 0); }
+  else if (el.dataset.side) { partsSide = el.dataset.side; render(); }
+  else if (el.dataset.act === "unplace") { placed = new Set(); savePlaced(); render(); }
+  else if (el.classList.contains("show-parts")) showParts(+el.dataset.g);
   else if (el.dataset.act === "order") orderAct("prepare_order");
   else if (el.dataset.act === "save" || el.dataset.act === "keep") {
     saving = { first: el.dataset.act === "keep", message: "" };
@@ -517,6 +721,20 @@ document.addEventListener("click", (ev) => {
   const row = ev.target.closest(".row.can-show");
   if (row && window.matchMedia("(max-width: 719px)").matches) showInKiCad(row.dataset.id);
 });
+
+async function showParts(i) {
+  const g = board.bom[i];
+  const ids = board.footprints.filter((f) => g.refs.includes(f.ref) && f.uuid).map((f) => f.uuid);
+  partsNote = { ok: true, message: "Asking KiCad…" };
+  render();
+  try {
+    const r = await core.invoke("show_footprints", { ids });
+    partsNote = { ok: !!r.ok, message: r.message };
+  } catch (e) {
+    partsNote = { ok: false, message: String(e && e.message ? e.message : e) };
+  }
+  render();
+}
 
 async function orderAct(name) {
   orderNote = "";

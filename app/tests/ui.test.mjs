@@ -38,6 +38,8 @@ function mockCore(initial) {
         state = { ...state, ordering: "Starting" };
       }
       if (name === "open_package" || name === "open_review") return null;
+      if (name === "get_board") return window.BOARD || null;
+      if (name === "show_footprints") return { ok: true, message: `Selected ${args.ids.length} items in KiCad.` };
       if (["new_change", "send_review", "update_project", "keep_sides", "back_to_main"].includes(name)) {
         if (window.VERSION_ERROR) throw window.VERSION_ERROR;
         return { ok: true, message: `done: ${name}` };
@@ -332,6 +334,78 @@ await test("on main without GitHub: no review buttons; with files changed on bot
   assert.deepEqual((await page.evaluate(() => window.calls)).at(-1),
                    ["keep_sides", { keep: { "hw/riego.kicad_pcb": "mine", "hw/Power.kicad_sch": "theirs" }, abort: false }]);
   if (shots) await page.screenshot({ path: join(shots, "conflicts.png") });
+  await page.close();
+});
+
+async function openParts(width = 1280, height = 900) {
+  const page = await browser.newPage({ viewport: { width, height } });
+  page.on("pageerror", (e) => { failures++; console.error("page error:", e.message); });
+  await page.addInitScript(mockCore, base);
+  await page.addInitScript((b) => { window.BOARD = b; }, fixture("board-view.json"));
+  await page.goto(page_url);
+  await page.waitForSelector("#app > *", { state: "attached" });
+  await page.click(width < 720 ? ".side-tabs [data-view='parts']" : ".nav [data-view='parts']");
+  await page.waitForSelector(".pcb");
+  return page;
+}
+
+await test("parts: the board drawn, the BOM grouped, a line lights its parts up", async () => {
+  const page = await openParts();
+  assert.equal(await page.textContent(".parts-title"), "Where each part goes");
+  assert.equal(await page.$$eval(".pcb .fp", (e) => e.length) > 40, true);
+  assert.equal(await page.$$eval(".g-row", (e) => e.length), 31);
+  assert.equal(await page.textContent(".g-row[data-g='0'] .refs"), "C1 C12 C16 C17 C19 C24 C25");
+  assert.match(await page.textContent(".seg"), /Top · \d+.*Bottom · \d+/s);
+  await page.hover(".g-row[data-g='0']");
+  const lit = await page.$$eval(".pcb .fp.hl", (e) => e.map((x) => x.dataset.ref).sort());
+  assert.deepEqual(lit, ["C1", "C12", "C16", "C17", "C19", "C24", "C25"].filter((r) => lit.includes(r)));
+  assert.ok(lit.length > 0);
+  assert.ok(await page.$eval(".pcb", (e) => e.classList.contains("dim")));
+  assert.ok((await page.$$eval(".labels text", (e) => e.map((t) => t.textContent))).includes(lit[0]));
+  if (shots) await page.screenshot({ path: join(shots, "parts.png") });
+  await page.close();
+});
+
+await test("parts: a click on the board finds its line; Show in KiCad; placed is kept", async () => {
+  const page = await openParts();
+  const ref = await page.$eval(".pcb .fp.here[data-ref^='U']", (e) => e.dataset.ref);
+  await page.$eval(`.pcb .fp[data-ref='${ref}'] .cu`, (e) => e.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  const row = await page.$eval(".g-row.hl", (e) => e.querySelector(".refs").textContent);
+  assert.ok(row.split(" ").includes(ref));
+  await page.click(".g-row.hl .show-parts");
+  await page.waitForFunction(() => /Selected \d+ items in KiCad/.test(document.querySelector(".bom-panel .said").textContent));
+  const call = (await page.evaluate(() => window.calls)).at(-1);
+  assert.equal(call[0], "show_footprints");
+  assert.ok(call[1].ids.length >= 1 && call[1].ids.every((id) => /^[0-9a-f-]{36}$/.test(id)));
+  await page.check(".g-row[data-g='0'] input[type='checkbox']");
+  assert.match(await page.textContent(".placed-count"), /^Placed 7 of \d+$/);
+  await page.reload();
+  await page.waitForSelector("#app > *", { state: "attached" });
+  await page.click(".nav [data-view='parts']");
+  await page.waitForSelector(".pcb");
+  assert.match(await page.textContent(".placed-count"), /^Placed 7 of/);            // kept on this computer
+  assert.ok(await page.$eval(".g-row[data-g='0']", (e) => e.classList.contains("placed")));
+  await page.click("[data-act='unplace']");
+  assert.match(await page.textContent(".placed-count"), /^Placed 0 of/);
+  await page.close();
+});
+
+await test("parts: the bottom, mirrored; finding a part; the strip", async () => {
+  let page = await openParts();
+  await page.click("[data-side='B']");
+  assert.match(await page.getAttribute(".pcb", "aria-label"), /bottom \(mirrored\)/);
+  assert.match(await page.$eval(".pcb > g", (e) => e.getAttribute("transform")), /scale\(-1 1\)/);
+  await page.fill("#parts-filter", "100nF");
+  assert.equal(await page.$$eval(".g-row:not([hidden])", (e) => e.length), 1);
+  await page.fill("#parts-filter", "u2");
+  assert.equal(await page.$$eval(".g-row:not([hidden]) .refs", (e) => e.map((x) => x.textContent).join()), "U2");
+  if (shots) await page.screenshot({ path: join(shots, "parts-bottom.png") });
+  await page.close();
+  page = await openParts(400, 1000);
+  assert.equal(await page.isVisible(".nav"), false);
+  assert.ok(await page.isVisible(".pcb"));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  if (shots) await page.screenshot({ path: join(shots, "parts-side.png"), fullPage: true });
   await page.close();
 });
 
