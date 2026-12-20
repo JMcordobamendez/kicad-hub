@@ -847,7 +847,8 @@ def order(out, package=None, seconds=None, checked_at=""):
         totals = build.get("totals") or {}
         batches = [{"boards": int(n), "total": t, "each": round(t / int(n), 2)}
                    for n, t in sorted(totals.items(), key=lambda kv: int(kv[0])) if int(n) > 0]
-        used = [s["name"] for s in src.get("suppliers", []) if s.get("status") == "ok"]
+        used = [s["name"] for s in src.get("suppliers", [])  # "partial": some lookups failed, still priced
+                if s.get("status") == "ok" or str(s.get("status", "")).startswith("partial")]
         no_key = [s["name"] for s in src.get("suppliers", []) if s.get("status") == "no API key"]
         failed_ = [s["name"] for s in src.get("suppliers", []) if str(s.get("status", "")).startswith("failed")]
         short = [{"refs": ", ".join(sorted(x.get("refs", []), key=ref_key)), "mpn": x.get("mpn", ""),

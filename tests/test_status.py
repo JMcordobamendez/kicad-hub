@@ -316,7 +316,7 @@ class OrderTest(unittest.TestCase):
     def test_cost_stock_package_and_links(self):
         self.write("sourcing.json", {
             "currency": "USD",
-            "suppliers": [{"name": "LCSC", "status": "ok"}, {"name": "JLCPCB", "status": "ok"},
+            "suppliers": [{"name": "LCSC", "status": "ok"}, {"name": "JLCPCB", "status": "partial (2 of 40 lookups failed)"},
                           {"name": "Mouser", "status": "no API key"}, {"name": "Farnell", "status": "no API key"},
                           {"name": "DigiKey", "status": "no API key"}],
             "builds": [{"name": "default", "fitted": 95, "priced": 93, "unpriceable": ["J9"], "unpriced": ["X1"],
