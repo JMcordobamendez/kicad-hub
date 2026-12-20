@@ -201,6 +201,58 @@ h1, h2 { font-family: var(--display); font-weight: 700; margin: 0; }
 .modal-buttons { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
 .modal-buttons .pill.primary { min-height: 48px; font-size: 16px; }
 
+/* --- parts: the BOM on the board --------------------------------------------------------- */
+.side-tabs { display: none; }
+.parts-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 24px; }
+.parts-title { font-size: 40px; line-height: 1.05; letter-spacing: -0.03em; }
+.parts-head p { margin: 8px 0 0; }
+.parts-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.seg { display: inline-flex; padding: 4px; border-radius: 999px; background: var(--chip); }
+.seg button { min-height: 40px; padding: 0 16px; border: 0; border-radius: 999px; background: transparent;
+  font-weight: 600; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--mask); color: var(--on-mask); }
+#parts-filter { flex: 1 1 220px; min-width: 0; min-height: 44px; padding: 0 16px; border-radius: 999px; font: inherit;
+  color: var(--ink); background: var(--surface); border: 2px solid var(--dash); }
+#parts-filter:focus { outline: 3px solid var(--pad); outline-offset: 1px; }
+.placed-count { font-weight: 700; }
+.parts { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+.board-panel { flex: 1 1 520px; min-width: 0; position: sticky; top: 16px; padding: 16px; border-radius: 32px;
+  background: var(--mask); }
+.pcb { display: block; width: 100%; max-height: calc(100vh - 80px); overflow: hidden; }
+.pcb-shape { fill: var(--board); stroke: #f4f5ef; stroke-width: 0.15; }
+.pcb .cu { fill: var(--pad); }
+.pcb .cu.hole { fill: var(--mask); }
+.pcb .court { fill: none; stroke: rgb(244 245 239 / 35%); stroke-width: 0.08; }
+.pcb .away { opacity: 0.35; }
+.pcb .fp { cursor: pointer; transition: opacity .12s; }
+.pcb .done .cu { fill: #f4f5ef; }
+.pcb.dim .fp:not(.hl) { opacity: 0.22; }
+.pcb .hl .cu { fill: #fff6d6; }
+.pcb .hl .cu.pin1 { fill: #ffffff; stroke: var(--mask); stroke-width: 0.08; }
+.pcb .hl .court { stroke: #f4f5ef; stroke-width: 0.3; }
+.pcb .labels text { fill: #ffffff; font-family: var(--mono); font-weight: 500; text-anchor: middle; dominant-baseline: central;
+  paint-order: stroke; stroke: var(--mask); stroke-width: 0.35; pointer-events: none; }
+.bom-panel { flex: 1 1 400px; min-width: 0; padding: 18px 20px; border-radius: 32px; background: var(--surface); }
+.bom-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.bom-table td:first-child { width: 30px; }
+.bom-table .refs { width: 42%; }
+.bom-table th { text-align: left; font-size: 12.5px; color: var(--muted); font-weight: 600; padding: 4px 6px 8px; }
+.bom-table td { padding: 8px 6px; border-top: 2px dashed var(--dash); vertical-align: middle; }
+.bom-table .refs { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+.bom-table .val { font-weight: 700; }
+.bom-table .fpname { display: block; color: var(--muted); font-size: 12px; font-weight: 400; overflow-wrap: anywhere; }
+.bom-table .val { overflow-wrap: anywhere; }
+.bom-table .qty { text-align: right; font-weight: 700; }
+.bom-table input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--mask); cursor: pointer; }
+.g-row { cursor: pointer; }
+.g-row.hl td { background: var(--tag); color: var(--tag-ink); }
+.g-row.hl .fpname { color: var(--tag-muted); }
+.g-row.placed td:not(:first-child) { opacity: 0.5; text-decoration: line-through; text-decoration-thickness: 1px; }
+.g-row.dnp td { color: var(--muted); }
+.bom-table tr.sep td { font-weight: 700; color: var(--muted); padding-top: 16px; }
+.show-parts { min-height: 36px; padding: 0 12px; font-size: 13px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
 /* --- the first screen ---------------------------------------------------------------- */
 .welcome { flex: 1; display: flex; align-items: center; justify-content: center; padding: 32px 16px; }
 .welcome-card {
@@ -257,6 +309,17 @@ h1, h2 { font-family: var(--display); font-weight: 700; margin: 0; }
   .side-order { margin: 0 16px; display: flex; flex-direction: column; gap: 8px; }
   .side-order .pill.primary { width: 100%; }
   .side-order-line { color: var(--muted); font-size: 13.5px; text-align: center; }
+  .side-tabs { display: flex; gap: 6px; margin: 12px 12px 0; padding: 4px; border-radius: 999px; background: var(--chip); }
+  .side-tabs .tab { flex: 1; min-height: 40px; border: 0; border-radius: 999px; background: transparent; font-weight: 700;
+    cursor: pointer; }
+  .side-tabs .tab[aria-current="page"] { background: var(--mask); color: var(--on-mask); }
+  .parts-head, .parts-controls { margin: 0 16px; }
+  .parts-title { font-size: 28px; }
+  .parts { margin: 0 12px; gap: 14px; }
+  .board-panel { position: static; padding: 10px; border-radius: 24px; flex-basis: 100%; }
+  .bom-panel { flex-basis: 100%; padding: 12px; border-radius: 24px; }
+  .bom-table .fpname, .bom-table th:last-child, .bom-table td:last-child { display: none; }
+  .bom-table tr.sep td { display: table-cell; }
   .welcome { padding: 16px; }
   .welcome-card { padding: 26px 22px; }
   .welcome-card h1 { font-size: 30px; }

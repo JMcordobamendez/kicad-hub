@@ -836,6 +836,22 @@ async fn back_to_main(app: AppHandle, shared: State<'_, Shared>) -> Result<Shown
     version_action(app, shared.inner().clone(), back_to_default).await
 }
 
+/// The Parts view's drawing: the board and the grouped BOM, from the last check.
+#[tauri::command]
+fn get_board(shared: State<Shared>) -> Option<Value> {
+    let project = shared.lock().unwrap().project.clone()?;
+    read_json(&project, "quick/board-view.json")
+}
+
+/// Show in KiCad for a group of parts of the Parts view: their footprints.
+#[tauri::command]
+async fn show_footprints(app: AppHandle, shared: State<'_, Shared>, ids: Vec<String>) -> Result<Shown, String> {
+    let project = shared.lock().unwrap().project.clone().ok_or("Choose a project first.")?;
+    let request = serde_json::json!({"ids": [], "footprints": ids, "project_dir": project.dir,
+                                     "board": format!("{}.kicad_pcb", project.name)});
+    ask_kicad(&app, &request)
+}
+
 /// Accept change: the change's pull request on GitHub, to merge it there once its checks
 /// are green (GitHub shows them).
 #[tauri::command]
@@ -916,8 +932,13 @@ async fn show_in_kicad(app: AppHandle, shared: State<'_, Shared>, id: String) ->
     let project = shared.lock().unwrap().project.clone().ok_or("Choose a project first.")?;
     let status = read_status(&project).ok_or("Wait for the check to finish.")?;
     let request = show_request(&status, &id, &project).ok_or("That row is gone: the list has changed.")?;
-    let mut cmd = Command::new(python(&app));
-    cmd.arg(helper(&app)).env("PYTHONUTF8", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    ask_kicad(&app, &request)
+}
+
+/// Run the Show in KiCad helper with one request; its answer.
+fn ask_kicad(app: &AppHandle, request: &Value) -> Result<Shown, String> {
+    let mut cmd = Command::new(python(app));
+    cmd.arg(helper(app)).env("PYTHONUTF8", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = quiet(&mut cmd).spawn().map_err(|e| format!("Show in KiCad could not start: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         use std::io::Write;
@@ -1003,7 +1024,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![get_state, choose_project, check_now, prepare_order, open_package, save_version,
                                                  keep_versions, new_change, send_review, update_project,
-                                                 keep_sides, back_to_main, open_review, set_theme,
+                                                 keep_sides, back_to_main, open_review, get_board, show_footprints,
+                                                 set_theme,
                                                  set_mode, show_in_kicad])
         .run(tauri::generate_context!())
         .expect("kicad-hub could not start");

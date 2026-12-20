@@ -646,6 +646,20 @@ merged only when the owner says; the owner's Windows PC session tries each build
       on Linux). The plugin's button opens the app on the board's project when the app is
       installed, else does what it did. Not signed: Windows SmartScreen warns on first run
 
+- [ ] **6 · Parts: where each part goes** (in review, 2026-12-20; owner: "una BOM
+      inteligente donde vea cada componente dónde va en la PCB"). A Parts section in the
+      app, like an interactive BOM but local and without KiCad: the board drawn from the
+      `.kicad_pcb` (`scripts/board_view.py`, plain Python: the Edge.Cuts outline joined into
+      one filled shape, every footprint's pads in board coordinates and its courtyard),
+      top or bottom (mirrored, as seen from below), beside the BOM grouped by part in the
+      order an assembler works (capacitors, resistors, … connectors; not fitted last).
+      Pointing at a line lights its parts up on the board with their references; clicking a
+      part on the board finds its line; a search box filters by reference, value,
+      footprint or part number; a tick per line marks it placed for hand assembly (kept
+      on that computer), with "Placed 12 of 48"; *KiCad* on each line selects those parts
+      in KiCad. The drawing is made on every quick check (`.kicad-hub/quick/board-view.json`,
+      64 KB for the example's 71 footprints and 428 pads). Tried in the app on the example
+
 ### D — Versions and review without the terminal (medium to large, after B and C)
 Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per PR.
 

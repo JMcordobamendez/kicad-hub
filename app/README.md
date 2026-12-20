@@ -11,6 +11,10 @@ the right-hand side of the screen. Five themes.
 Roadmap phase 7E. **Preview**: the quick check, the window, *Show in KiCad* and *Prepare
 the order* work; the Windows installer (with its own Python) comes next.
 
+**Parts** shows where each part goes: the board drawn from the `.kicad_pcb` (top or
+bottom) beside the BOM grouped by part. Point at a line and its parts light up on the
+board; click a part to find its line; tick lines as placed when assembling by hand.
+
 **Save version** keeps a version of the project (a git commit) with a sentence of what
 changed: the window lists the files changed since the last version, in plain words, and
 the parts added, removed or changed. A folder that is not a git repository yet gets
