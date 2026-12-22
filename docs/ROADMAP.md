@@ -495,16 +495,17 @@ others: GitHub, as today, with a setup of three steps. Both run the same code.
       accepted and `import pcbnew` keeps it. No file or process left behind. Not explained:
       the first test run took about 21 minutes while `unittest` reported 31.7 s; repeated,
       it took 35 s
-- [ ] From the third run, small: the cost is not in `run`'s final summary; every portal
-      page has the same `<title>` ("KiCad design"), so browser tabs can't be told apart
+- [x] From the third run, small: the cost is in `run`'s final summary ("Cost of the parts:
+      $53.74 for one board, $26.13 each for 10", 2026-12-22); the portal's pages carry the
+      board's name in the browser's tab (already so in v1.7.0)
 - [ ] Before/after images and page renders **without PIL, numpy or `rsvg-convert` in
       local mode** (see decisions): the browser compares the SVGs that `kicad-cli`
       exports. CI keeps its PNG renders
 - [ ] KiBot optional (see decisions): schematic PDF from `kicad-cli sch export pdf`, BOM
       HTML from our own script, iBOM only where its generator is available
-- [ ] `kicad-hub serve`: a small local server for the portal (it can't load its JSON and
-      KiCad files from `file://`; until then `python -m http.server`, see the seventh
-      piece); `--quick` for ERC/DRC and BOM only
+- [x] `kicad-hub serve`: a small local server for the portal (it can't load its JSON and
+      KiCad files from `file://`), used by the plugin; the quick ERC/DRC and BOM run is
+      `status` (phase 7E)
 - Not in local mode (GitHub only): the PR comment, pinned comments, the activity page's
   PRs and reviews, publishing the portal, releases
 
