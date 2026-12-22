@@ -278,5 +278,6 @@ const SPANISH = {
     ["See the highest voltage of the wires that it joins, and choose twice that or more: for 5 V, one of 10 V or 16 V.", "Mira la tensión más alta de los cables que une y elige el doble o más: para 5 V, uno de 10 V o 16 V."], ["In the schematic, click it, press [E] and write it in the value: 100nF 50V.", "En el esquema, pínchalo, pulsa [E] y escríbela en el valor: 100nF 50V."],
     ["Open the part's page in the shop and copy the link to its PDF.", "Abre la página de la pieza en la tienda y copia el enlace a su PDF."], ["In the schematic, click the part, press [E] and paste it in *Datasheet*.", "En el esquema, pincha la pieza, pulsa [E] y pégalo en *Hoja de datos*."], ["Save the schematic: the list is checked again by itself.", "Guarda el esquema: la lista se revisa sola otra vez."],
     ["{l}'s", "El de $1"],
+    ["Back to", "Vuelta a"], ["Before going back to", "Antes de volver a"],
   ],
 };

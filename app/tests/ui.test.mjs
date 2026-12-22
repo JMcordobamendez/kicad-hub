@@ -989,7 +989,7 @@ await test("in Spanish: the switch, the sentences and what people wrote", async 
   if (shots) await page.screenshot({ path: join(shots, "spanish-welcome.png") });
   await page.click("[data-act='choose']");
   assert.deepEqual((await page.evaluate(() => window.calls)).at(-1), ["choose_project", { title: "Elige la carpeta de tu proyecto de KiCad" }]);
-  const history = [["a1", "Board"], ["b2", "First version"]].map(([id, message], i) =>
+  const history = [["a1", "Back to: Before going back to: Board"], ["b2", "Board"]].map(([id, message], i) =>
     ({ id: id.repeat(20), message, who: "Ana", date: `2026-12-${20 - i}T10:00:00+01:00`, what: ["Board"] }));
   const status = fixture("status-tidy.json");
   status.versions = { ...status.versions, branch: "main", default: "main", conflicts: [], history, changed: [] };
@@ -1000,7 +1000,7 @@ await test("in Spanish: the switch, the sentences and what people wrote", async 
   await page.click("[data-how] >> nth=0");
   assert.match(await page.textContent(".guide"), /llévalo con M a un sitio vacío/);
   await page.click(".nav [data-view='versions']");
-  assert.deepEqual(await page.$$eval(".history strong", (e) => e.map((b) => b.textContent)), ["Board", "First version"]); // their own words
+  assert.deepEqual(await page.$$eval(".history strong", (e) => e.map((b) => b.textContent)), ["Vuelta a: Antes de volver a: Board", "Board"]); // their own words
   assert.match(await page.textContent(".history li:nth-child(2)"), /19 dic, .* Placa/);
   if (shots) await page.screenshot({ path: join(shots, "spanish-versions.png"), fullPage: true });
   await page.click(".nav [data-language='en']");
@@ -1012,6 +1012,27 @@ await test("in Spanish: the switch, the sentences and what people wrote", async 
   assert.equal(await es("Luis and Inés also changed the board and the schematic on GitHub."), "Luis e Inés también han cambiado la placa y el esquema en GitHub.");
   assert.equal(await es("Something nobody has translated"), "Something nobody has translated");
   await page.close();
+});
+
+await test("in Spanish: it fits, in the window and beside KiCad", async () => {
+  for (const [name, width] of [["window", 1280], ["narrow", 760], ["beside", 400]]) {
+    const status = fixture("status-example.json");
+    status.versions = { ...fixture("status-tidy.json").versions, history: [{ id: "a1".repeat(20), message: "Board", who: "Ana", date: "2026-12-20T10:00:00+01:00", what: ["Board"] },
+      { id: "b2".repeat(20), message: "First version", who: "Ana", date: "2026-12-19T10:00:00+01:00", what: ["Board", "Project settings"] }] };
+    const page = await open({ ...base, side: width === 400, features: { show_in_kicad: true }, status, order: fixture("order-done.json") }, width, 800, "es-ES");
+    for (const view of ["status", "parts", "versions"]) {
+      const tab = page.locator(`[data-view='${view}']:visible`).first();
+      if (await tab.count()) await tab.click();
+      else assert.equal(view, "status", name); // the strip opens in it
+      const wide = await page.evaluate(() => {
+        const cut = [...document.querySelectorAll("button, h1, h2, .token-label, .pill")].filter((b) => b.checkVisibility() && (b.scrollWidth > b.clientWidth + 1 && getComputedStyle(b).display !== "inline"));
+        return [document.documentElement.scrollWidth > innerWidth, cut.map((b) => b.textContent.trim())];
+      });
+      assert.deepEqual(wide, [false, []], `${name}, ${view}`);
+      if (shots) await page.screenshot({ path: join(shots, `spanish-${name}-${view}.png`), fullPage: true });
+    }
+    await page.close();
+  }
 });
 
 await test("the language is the system's, until another one is chosen", async () => {

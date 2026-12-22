@@ -333,7 +333,7 @@ function hereCard(v) {
   const n = (v.changed || []).length;
   const others = v.others ? `<span class="muted others">${plural(v.others, "file")} outside the board changed too (firmware, documents…): not saved from here.</span>` : "";
   if (!n) {
-    const text = v.head ? `${v.others ? "The board" : "Everything"} is saved as a version (${v.head}: ${v.head_message}).` : "Nothing to save yet.";
+    const text = v.head ? `${v.others ? "The board" : "Everything"} is saved as a version (${v.head}: ${versionName(v.head_message)}).` : "Nothing to save yet.";
     return versionsCard("v-here", "On this computer", `<span class="versions-line">${esc(text)}</span>${others}`);
   }
   const text = v.head ? `You have changed ${words(n)} ${n === 1 ? "file" : "files"} since the last saved version (${v.head}).`
@@ -356,10 +356,10 @@ function historyCard(v) {
   const alone = new Set(list.map((h) => h.who)).size < 2;
   const row = (h, i) => {
     const now = i === 0 && !dirty;
-    return `<li><div class="version-text"><strong translate="no">${esc(h.message)}</strong>
+    return `<li><div class="version-text"><strong translate="no">${esc(versionName(h.message))}</strong>
         <span class="muted">${esc(moment(h.date))}${alone ? "" : ` · ${esc(h.who)}`} · <span>${esc(h.what.slice(0, 3).join(", "))}${h.what.length > 3 ? "…" : ""}</span></span></div>
       ${now ? `<span class="version-now">This is what you have now</span>`
-        : `<div class="version-buttons"><button type="button" class="pill" data-see="since:${esc(h.id)}" data-who="${esc(h.message)}">See what changed since</button>
+        : `<div class="version-buttons"><button type="button" class="pill" data-see="since:${esc(h.id)}" data-who="${esc(versionName(h.message))}">See what changed since</button>
         <button type="button" class="pill" data-back="${esc(h.id)}" ${versionsBusy ? "disabled" : ""}>Go back to this one</button></div>`}</li>`;
   };
   return `<section class="card history" aria-labelledby="v-history"><h2 id="v-history">Earlier versions</h2>
@@ -372,7 +372,7 @@ function backDialog() {
   const dirty = ((versionsInfo() || {}).changed || []).length > 0;
   return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="back-title"><div class="modal-card">
     <h2 id="back-title">Go back to this version?</h2>
-    <p><strong translate="no">${esc(goingBack.message)}</strong> <span class="muted">${esc(moment(goingBack.date))}</span></p>
+    <p><strong translate="no">${esc(versionName(goingBack.message))}</strong> <span class="muted">${esc(moment(goingBack.date))}</span></p>
     <p>The schematic, the board and their libraries will be as they were then.</p>
     <p class="muted">Nothing is lost: ${dirty ? "what you have not saved yet is saved first as a version, and the later ones stay in the list" : "the later versions stay in the list"}, so you can also come back.</p>
     <div class="modal-buttons"><button type="button" class="pill" data-act="back-cancel">Cancel</button>

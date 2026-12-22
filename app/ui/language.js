@@ -38,7 +38,7 @@ function translator({ phrases, and, contract }) {
   const upper = (s) => s[0].toUpperCase() + s.slice(1);
   /** {x} as it is; {k} translated when it has one; {l} a list of names, "A, B and C". */
   const fill = (hole, text) => (hole === "l" || hole === "m" ? and(text.split(/, | and /).map((t) => find(t) || t)) 
-    : "xno".includes(hole) ? text : find(hole === "w" ? text.toLowerCase() : text) || text);
+    : "xno".includes(hole) ? versionName(text) : find(hole === "w" ? text.toLowerCase() : text) || text);
 
   const SENTENCES = /(?<=[.?!…]) (?=[A-Z"(\d])/;
 
@@ -111,4 +111,12 @@ function translate(root) {
       if (!el.closest("[translate='no']")) el.setAttribute(name, tr(el.getAttribute(name)));
     }
   }
+}
+
+/** A version's name is what somebody wrote, except the beginning that the app puts when going back. */
+function versionName(name) {
+  return String(name || "").replace(/^((Back to|Before going back to): )+/, (all) => all.replace(/[^:]+(?=: )/g, (part) => {
+    const own = tr(part.trim());
+    return part.startsWith(" ") ? ` ${own}` : own;
+  }));
 }
