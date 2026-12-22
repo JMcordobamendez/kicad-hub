@@ -1431,7 +1431,8 @@ mod tests {
         assert_eq!(git(&ana_dir, &["diff", "--name-only", "--diff-filter=U"]).unwrap(), "riego.kicad_pcb");
         let keep = std::collections::BTreeMap::from([("riego.kicad_pcb".to_string(), "theirs".to_string())]);
         keep_one_side(&ana, &keep, false, false).unwrap();
-        assert_eq!(fs::read_to_string(ana_dir.join("riego.kicad_pcb")).unwrap(), lines("9", "0"));
+        let kept = fs::read_to_string(ana_dir.join("riego.kicad_pcb")).unwrap();
+        assert_eq!(kept.replace("\r\n", "\n"), lines("9", "0")); // Git for Windows writes CRLF
         let _ = fs::remove_dir_all(&root);
     }
 
