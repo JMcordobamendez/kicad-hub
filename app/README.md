@@ -24,8 +24,12 @@ its folder, and the libraries its tables name outside it; the rest of the reposi
 
 **Start a change, Send for review, Update, Accept change** work with GitHub without a
 terminal: a change is a branch; Send for review pushes it and opens GitHub's page to
-create the pull request; Update brings what others sent, and a KiCad file changed on both
-sides is kept from one side ("Keep mine" / "Keep theirs"); Accept change opens the pull
+create the pull request; Update brings what others sent (on a change, main's too), and a
+KiCad file changed on both sides is kept from one side ("Keep mine" / "Keep Ana's"), never
+joined line by line. Update and Back to main ask to close KiCad's editors first when their
+files are going to change: KiCad doesn't notice, and its next save would undo them. The app
+looks for news on GitHub when a project opens and every ten minutes, and says who else
+changed the board. Accept change opens the pull
 request on GitHub to merge it there. The app keeps no GitHub token: Git for Windows signs
 in through the browser.
 

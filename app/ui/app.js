@@ -29,6 +29,8 @@ let saving = null; // the Save version dialog: {message, name, email, who, error
 let naming = null; // the Start a change dialog: {name, error}
 let versionsNote = null; // {ok, message}: the answer of the last version action
 let versionsBusy = false;
+let closing = null; // KiCad has the project open: {what, name, args} of the action waiting for it
+let sides = {}; // path -> "mine" or "theirs": nothing chosen beforehand, one of the two is given up
 let sidesChosen = null; // the check (checked_at) whose conflicts were just settled: don't ask again
 let chooseNote = ""; // why the folder just picked can't be opened
 let view = "status"; // the section shown: "status" or "parts"
@@ -266,11 +268,13 @@ function versionsStrip() {
       ${n > 8 ? `<span class="file-chip">+${n - 8}</span>` : ""}</div>`;
     button = `<button type="button" class="pill" data-act="save">Save version</button>`;
   }
+  const incoming = incomingLines(v);
   const others = v.others ? `${plural(v.others, "file")} outside the board changed too (firmware, documents…): not saved from here.` : "";
   const where = v.repo && v.head ? whereLine(v) : "";
   return `<section class="versions full-only" aria-label="Versions"><div class="versions-text">
     ${where ? `<span class="where">${esc(where)}</span>` : ""}
     <span class="versions-line">${esc(text)}</span>${chips}
+    ${incoming.rest ? `<span class="incoming">${esc(incoming.rest)}</span>` : ""}
     ${others ? `<span class="muted others">${esc(others)}</span>` : ""}
     ${versionsNote ? `<span class="said ${versionsNote.ok ? "good" : "bad"}" role="status">${esc(versionsNote.message)}</span>` : ""}
     </div><div class="versions-buttons">${button}${reviewButtons(v)}</div></section>`;
@@ -282,6 +286,51 @@ function whereLine(v) {
   if (v.ahead) text += ` · ${plural(v.ahead, "version")} not sent for review yet`;
   if (v.behind) text += ` · ${plural(v.behind, "new version")} on GitHub: Update`;
   return text + ".";
+}
+
+function listed(names) {
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+/** The board's files changed on GitHub and not here yet, by whom; first the ones also
+    changed here, of which only one side can stay. */
+function incomingLines(v) {
+  const files = (v.incoming || []).map((f) => ({ ...f, what: "the " + (/^\d|^[A-Z]{2}/.test(f.what) ? f.what : f.what[0].toLowerCase() + f.what.slice(1)) }));
+  const say = (some, also) => {
+    if (!some.length) return "";
+    const who = listed([...new Set(some.flatMap((f) => f.who))]) || "Someone";
+    const what = listed(some.length > 3 ? [...some.slice(0, 2).map((f) => f.what), `${some.length - 2} files more`] : some.map((f) => f.what));
+    const from = who === "You" ? "from another computer" : "on GitHub";
+    return also ? `${who} also changed ${what} ${from}. KiCad files can't be combined: only one side will stay, so press Update before you go on.`
+      : `${who} changed ${what} ${from}.`;
+  };
+  return { both: say(files.filter((f) => f.both), true), rest: say(files.filter((f) => !f.both), false) };
+}
+
+/** Under the headline, in both layouts: it can't wait at the bottom of the page. */
+function bothBanner() {
+  const v = versionsInfo();
+  const both = v && !(v.conflicts || []).length ? incomingLines(v).both : "";
+  if (!both) return "";
+  const said = versionsNote ? `<span class="side-only" role="status">${esc(versionsNote.message)}</span>` : "";
+  return `<section class="both" aria-label="Changed on both sides"><p role="status">${esc(both)}</p>
+    <button type="button" class="pill" data-act="update" ${versionsBusy ? "disabled" : ""}>Update</button>${said}</section>`;
+}
+
+/** Update and the like write files that KiCad has open: it would not notice, and its next
+    save would put the old ones back. */
+function closeDialog() {
+  if (!closing) return "";
+  return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="close-title"><div class="modal-card">
+    <h2 id="close-title">Close the ${esc(closing.what)} in KiCad first</h2>
+    <p>New versions of these files are about to be written. KiCad doesn't notice when its open files change: the next
+      time you save there, the old ones would come back and what others did would be lost.</p>
+    <p class="muted">Close the ${closing.what.includes(" and ") ? "editors' windows" : "editor's window"} (if KiCad asks, save, and then
+      save a version here), then try again.</p>
+    <div class="modal-buttons"><button type="button" class="pill" data-act="close-cancel">Cancel</button>
+      <button type="button" class="pill" data-act="close-anyway">KiCad is already closed</button>
+      <button type="button" class="pill primary" data-act="close-retry">Try again</button></div>
+  </div></div>`;
 }
 
 function reviewButtons(v) {
@@ -313,25 +362,32 @@ function changeDialog() {
   </div></div>`;
 }
 
+/** "Ana's", "Ana and Luis's", or "the one from GitHub". */
+function theirName(v, path) {
+  const who = ((v.incoming || []).find((f) => f.path === path) || { who: [] }).who;
+  return !who.length || who.includes("You") ? "the one from GitHub" : `${listed(who)}'s`;
+}
+
 function conflictDialog() {
   const v = versionsInfo();
   const files = (v && v.conflicts) || [];
   if (!files.length || sidesChosen === state.status.checked_at) return "";
   return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="conflict-title"><div class="modal-card">
     <h2 id="conflict-title">Changed on both sides</h2>
-    <p class="muted">These files were changed by you and by someone else. KiCad files can't be combined, so keep one
-      side of each: yours, or the one from GitHub.</p>
-    <ul class="conflicts">${files.map((f, i) => `<li><strong>${esc(f.what)}</strong>
+    <p class="muted">These files were changed here and on GitHub. KiCad files can't be combined, so choose one side of
+      each. The other is not lost (it stays among the project's versions), but its changes have to be made again.</p>
+    <ul class="conflicts">${files.map((f, i) => { const who = theirName(v, f.path); return `<li><strong>${esc(f.what)}</strong>
       <span class="mono">${esc(f.path.split("/").pop())}</span>
-      <span class="sides"><label><input type="radio" name="side-${i}" value="mine" data-path="${esc(f.path)}" checked> Keep mine</label>
-      <label><input type="radio" name="side-${i}" value="theirs" data-path="${esc(f.path)}"> Keep theirs</label></span></li>`).join("")}</ul>
+      <span class="sides"><label><input type="radio" name="side-${i}" value="mine" data-path="${esc(f.path)}" ${sides[f.path] === "mine" ? "checked" : ""}> Keep mine</label>
+      <label><input type="radio" name="side-${i}" value="theirs" data-path="${esc(f.path)}" ${sides[f.path] === "theirs" ? "checked" : ""}> Keep ${esc(who)}</label></span></li>`; }).join("")}</ul>
     ${versionsNote && !versionsNote.ok ? `<p class="said bad" role="alert">${esc(versionsNote.message)}</p>` : ""}
     <div class="modal-buttons"><button type="button" class="pill" data-act="conflict-abort" ${versionsBusy ? "disabled" : ""}>Cancel the update</button>
-      <button type="button" class="pill primary" data-act="conflict-go" ${versionsBusy ? "disabled" : ""}>Keep these</button></div>
+      <button type="button" class="pill primary" data-act="conflict-go" ${versionsBusy || files.some((f) => !sides[f.path]) ? "disabled" : ""}>Keep these</button></div>
   </div></div>`;
 }
 
 async function versionAct(name, args) {
+  closing = null;
   versionsBusy = true;
   versionsNote = { ok: true, message: { send_review: "Sending…", update_project: "Updating…", back_to_main: "Switching…" }[name] || "Working…" };
   render();
@@ -339,10 +395,21 @@ async function versionAct(name, args) {
     const r = await core.invoke(name, args || {});
     versionsNote = r && r.message ? { ok: !!r.ok, message: r.message } : null;
   } catch (e) {
-    versionsNote = { ok: false, message: String(e && e.message ? e.message : e) };
+    const message = String(e && e.message ? e.message : e);
+    if (message.startsWith("kicad-open:")) {
+      closing = { what: message.slice("kicad-open:".length), name, args: args || {} };
+      versionsNote = null;
+    } else versionsNote = { ok: false, message };
   }
   versionsBusy = false;
   render();
+}
+
+function keepSides(args) {
+  const asked = state.status.checked_at;
+  return versionAct("keep_sides", args).then(() => {
+    if (versionsNote && versionsNote.ok) { sidesChosen = asked; sides = {}; render(); } // until the check catches up
+  });
 }
 
 function navSave() { // always in view, however long the list
@@ -667,6 +734,7 @@ function statusMain(s) {
       </div>
       ${summary(s)}
     </header>
+    ${bothBanner()}
     <div class="side-only">${summary(s)}</div>
     <div class="columns">${rowsCard(s)}<div class="full-only order-col">${orderCard()}</div></div>
     ${sideOrder()}
@@ -693,7 +761,7 @@ function render() {
   }
   const focused = document.activeElement && document.activeElement.id;
   if (naming) { const el = document.getElementById("change-name"); if (el) naming.name = el.value; }
-  root.innerHTML = state.project ? project() + saveDialog() + changeDialog() + conflictDialog() : welcome();
+  root.innerHTML = state.project ? project() + saveDialog() + changeDialog() + (closeDialog() || conflictDialog()) : welcome();
   if (focused && (saving || naming || focused === "parts-filter")) {
     const el = document.getElementById(focused);
     if (el) { el.focus(); if (focused === "parts-filter") el.setSelectionRange(el.value.length, el.value.length); }
@@ -765,12 +833,14 @@ document.addEventListener("click", (ev) => {
     }
   });
   else if (el.dataset.act === "conflict-go" || el.dataset.act === "conflict-abort") {
-    const keep = {};
-    document.querySelectorAll(".conflicts input:checked").forEach((r) => { keep[r.dataset.path] = r.value; });
-    const asked = state.status.checked_at;
-    versionAct("keep_sides", { keep, abort: el.dataset.act === "conflict-abort" }).then(() => {
-      if (versionsNote && versionsNote.ok) { sidesChosen = asked; render(); } // until the check catches up
-    });
+    const keep = Object.fromEntries((versionsInfo().conflicts || []).filter((f) => sides[f.path]).map((f) => [f.path, sides[f.path]]));
+    keepSides({ keep, abort: el.dataset.act === "conflict-abort" });
+  }
+  else if (el.dataset.act === "close-cancel") { closing = null; render(); }
+  else if (el.dataset.act === "close-retry" || el.dataset.act === "close-anyway") {
+    const { name, args } = closing;
+    const again = { ...args, anyway: el.dataset.act === "close-anyway" };
+    if (name === "keep_sides") keepSides(again); else versionAct(name, again);
   }
   else if (el.dataset.act === "package") orderAct("open_package");
   else if (el.dataset.act === "side") act("set_mode", { mode: "side" });
@@ -783,6 +853,13 @@ document.addEventListener("click", (ev) => {
   if (ev.target.closest("button") || !core) return;
   const row = ev.target.closest(".row.can-show");
   if (row && window.matchMedia("(max-width: 719px)").matches) showInKiCad(row.dataset.id);
+});
+
+document.addEventListener("change", (ev) => {
+  if (!ev.target.closest(".conflicts")) return;
+  sides[ev.target.dataset.path] = ev.target.value;
+  const go = document.querySelector("[data-act='conflict-go']");
+  go.disabled = versionsBusy || (versionsInfo().conflicts || []).some((f) => !sides[f.path]);
 });
 
 async function showParts(i) {
@@ -842,6 +919,6 @@ async function changeGo() {
 }
 
 document.addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape" && (saving || naming)) { saving = null; naming = null; render(); }
+  if (ev.key === "Escape" && (saving || naming || closing)) { saving = null; naming = null; closing = null; render(); }
   if (ev.key === "Enter" && naming && ev.target.id === "change-name") changeGo();
 });

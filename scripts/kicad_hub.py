@@ -988,6 +988,36 @@ def of_the_board(path, paths):
     return any(p == "" or path == p or path.startswith(p.rstrip("/") + "/") for p in paths)
 
 
+# Text whose two versions git can join line by line; the rest is kept from one side
+JOINABLE = re.compile(r"(\.(kicad_pro|kicad_dru|csv|ya?ml|md|txt|json)|-lib-table)$", re.I)
+
+
+def incoming(refs, name, paths, unsaved):
+    """The board's files that others changed on GitHub (as of the last fetch) and are not here
+    yet: [{"path", "what", "who", "both"}]. who: their authors ("You" from another computer);
+    both: changed here too, saved or not, in a file that can't be joined."""
+    me = _git_out("config", "user.name")
+    files = {}
+    for ref in refs:
+        def names(spec):
+            return {p for p in _git_out("diff", "--name-only", "--no-renames", "-z", spec).split("\0") if p}
+        theirs = {p for p in names(f"HEAD...{ref}") if of_the_board(p, paths) and not plain.NEVER_SAVED.search(p)}
+        if not theirs:
+            continue
+        mine = names(f"{ref}...HEAD") | set(unsaved)
+        who = {}
+        for entry in _git_out("log", "--no-merges", "--format=%x01%an", "--name-only", "--no-renames", "-z",
+                              f"HEAD..{ref}").split("\x01")[1:]:
+            author, _, listed = entry.partition("\0")
+            for p in listed.split("\0"):
+                who.setdefault(p.strip("\n"), set()).add("You" if author == me else author)
+        for p in theirs:
+            f = files.setdefault(p, {"path": p, "what": plain.file_kind(p, name), "who": set(), "both": False})
+            f["who"] |= who.get(p, set())
+            f["both"] |= p in mine and not JOINABLE.search(p)
+    return [dict(files[p], who=sorted(files[p]["who"])) for p in sorted(files, key=str.lower)]
+
+
 def versions(name, reports, folder="."):
     """What the app's Save version needs: git there, a repository, the last saved version
     and what changed since (files in plain words, parts). Only the board's files: "others"
@@ -1020,10 +1050,19 @@ def versions(name, reports, folder="."):
     upstream = _git_out("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}") if head else ""
     info["upstream"] = upstream
     info["ahead"] = info["behind"] = 0
+    # what Update brings: this branch's versions on GitHub and, on a change, main's
+    refs = [upstream] if upstream else []
+    trunk = f"origin/{info['default']}"
+    if head and info["branch"] != info["default"] and trunk not in refs \
+            and _git_out("rev-parse", "--verify", "--quiet", f"refs/remotes/{trunk}"):
+        refs.append(trunk)
+    if refs:
+        info["behind"] = int(_git_out("rev-list", "--count", *refs, "--not", "HEAD") or 0)
+    info["incoming"] = incoming(refs, name, paths, [f["path"] for f in info["changed"]]) if info["behind"] else []
     if upstream:  # as of the last fetch (Update fetches): no network on every save
         counts = _git_out("rev-list", "--left-right", "--count", f"{upstream}...HEAD").split()
         if len(counts) == 2:
-            info["behind"], info["ahead"] = int(counts[0]), int(counts[1])
+            info["ahead"] = int(counts[1])
     elif head and info["branch"] and info["branch"] != info["default"]:
         info["ahead"] = len(_git_out("rev-list", f"{info['default']}..HEAD").split())
     info["conflicts"] = conflicts(name)

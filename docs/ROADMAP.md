@@ -87,14 +87,15 @@ in the browser full of jargon) and commissioned a **desktop app beside KiCad** (
 2026-11-25): the quick check in plain words (`kicad_hub.py status`) and the app's window
 (`app/`), Show in KiCad, Prepare the order (#67–#70) and the Windows installer (#71) are
 merged; phase 7D done in the app (#72, #73). v1.6.0 published with the installer and the
-plugin (2026-11-28). Next: the owner tries the installer on Windows with a real board
-(Show in KiCad, Send for review against GitHub, KiCad with files changed under it). Left in B: before/after images without PIL, KiBot optional, small things.
+plugin (2026-11-28); v1.7.0 (2026-12-22) adds Parts and the review of the app. Next: the
+owner tries the installer on Windows with a real board (Show in KiCad, Send for review
+against GitHub). Left in B: before/after images without PIL, KiBot optional, small things.
 Left in A: the template repository. Then versions without the terminal (D).
 
 **Legend:** green = done · orange = next / in progress · grey = planned ·
 dashed = optional.
 
-*Last update: 2026-11-25. Update the classes (`:::done`, `:::doing`, `:::todo`)
+*Last update: 2026-12-22. Update the classes (`:::done`, `:::doing`, `:::todo`)
 whenever a task changes state.*
 
 ## Phase 1 — Project template (~1 day)
@@ -728,10 +729,28 @@ Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per P
       checked yet. Tested with real git against a local remote standing in for GitHub
       (`cargo test`: a change sent, an update with the board changed on both sides);
       Start a change and Back to main tried in the app
-- [ ] KiCad files don't merge: warn before ("Ana also changed `Power.kicad_sch`") and,
-      on a conflict, offer only "keep mine" / "keep theirs" per file
-- [ ] Changing branch with the project open: force save and reload (not checked how
-      KiCad behaves; the easiest place to lose work)
+- [x] **Updates that lose nobody's work** (in review, 2026-12-22). Tried first with KiCad
+      10.0.4's real windows and with git on the example board, and it was worse than thought:
+      - KiCad does not notice that a file it has open changed on disk: no warning, and its
+        next save puts the old file back, so what others did is undone and git shows it as
+        the user's own change. *Update*, *Back to main* and the choice of sides now ask to
+        close the board or the schematic first, only when those files are going to change.
+        Known from KiCad's lock files (`~riego.kicad_pcb.lck`, there while an editor is
+        open). A crash leaves them behind: "KiCad is already closed" goes on;
+      - git joined two versions of a board without a word when they had changed different
+        lines (two parts put on the same spot by two people: both there). Boards, schematics,
+        symbols and footprints are now always kept from one side (`merge=binary` from an
+        attributes file of the app's, `.kicad-hub/gitattributes`; the repository and the
+        user's git settings are not touched). GitHub's own merge button still joins lines:
+        that is why *Update* on a change now also brings what main got meanwhile;
+      - the app asks GitHub for news when a project opens and every ten minutes (`git fetch`,
+        never a sign-in window; still no network on a save), and `status` says who changed
+        what (`versions.incoming`). Under the headline, also in the strip: "Ana also changed
+        the board on GitHub… press Update before you go on";
+      - no side is chosen beforehand in the conflict dialog ("Keep mine" was), and it says
+        whose the other one is.
+      Tried in the real app on Linux with two copies of the example and a local remote; the
+      lock files were KiCad's own names, KiCad itself not open at the same time
 - [ ] Sign-in through Git for Windows (browser login and LFS included)
 - Before starting: the owner tries KiCad 10's own Version Control menu (commit, switch
   branch, default remote, file status icons; push, pull and merge not confirmed) to see
