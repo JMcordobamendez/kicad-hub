@@ -53,7 +53,7 @@ async function step(name, fn) {
 
 /** Python inside the app, talking to KiCad's API as "Show in KiCad" does. */
 const inKiCad = (code) => execFileSync(PYTHON, ["-c", `import kipy\nfrom kipy.geometry import Vector2\nk = kipy.KiCad(timeout_ms=20000)\nb = k.get_board()\n${code}`],
-  { encoding: "utf8" }).trim();
+  { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const lock = () => readdirSync(join(mine, "hw")).filter((f) => f.endsWith(".kicad_pcb.lck"));
 
 function openKiCad() {
@@ -97,6 +97,8 @@ try {
     const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222" };
     delete env.KICAD_CLI;
     spawn(join(APP, "kicad-hub.exe"), ["--project", mine], { detached: true, stdio: "ignore", env }).unref();
+    await sleep(8000);
+    console.log(powershell("(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Select-Object -First 1).CommandLine; netstat -ano | Select-String 9222"));
     browser = await until("the app's window", () => chromium.connectOverCDP("http://127.0.0.1:9222"), 60);
     page = await until("the app's page", () => browser.contexts()[0].pages()[0], 30);
     page.on("pageerror", (e) => { console.error("page error:", e.message); process.exitCode = 1; });

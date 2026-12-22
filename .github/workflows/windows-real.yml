@@ -46,6 +46,14 @@ jobs:
           # without the three tables it asks its first-start questions
           echo '(design_block_lib_table (version 7))' > "$dir/design-block-lib-table"
           ls -la "$dir"
+      - name: Let the test press the app's buttons (WebView2's debugging port)
+        shell: powershell
+        run: |
+          foreach ($root in "HKLM:", "HKCU:") {
+            $key = "$root\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+            New-Item -Path $key -Force | Out-Null
+            Set-ItemProperty -Path $key -Name "kicad-hub.exe" -Value "--remote-debugging-port=9222"
+          }
       - name: Try it
         run: |
           npm install --no-save --no-audit --no-fund playwright@1.56.1 2>&1 | tail -1
