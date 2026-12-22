@@ -1,5 +1,6 @@
 """Tests of scripts/changes.py (two versions of a drawing, piece by piece) and of
 `kicad_hub.py changes` with git and a fake kicad-cli."""
+import math
 import os
 import re
 import subprocess
@@ -24,6 +25,54 @@ def svg(body, date="2026-12-22", size="100 80"):
 TRACK = '<path d="M10.0000 10.0000\nL30.0000 10.0000\n" />'
 OTHER = '<path d="M10.0000 20.0000\nL30.0000 20.0000\n" />'
 ZONE = '<path style="fill:#000000; stroke:none;fill-rule:evenodd;" d="M 0,0 \n{}100,0 \n100,80 \n0,80 \nZ" />'
+
+
+def copper(*holes):
+    """A copper zone as KiCad fills it: a board of 60 x 40 with holes, (x, y, radius, corners)."""
+    d = "M 0.0,0.0 \n60.0,0.0 \n60.0,40.0 \n0.0,40.0 \nZ "
+    for x, y, r, n in holes:
+        d += "M " + " \n".join(f"{x + r * math.cos(2 * math.pi * i / n):.4f},{y + r * math.sin(2 * math.pi * i / n):.4f}"
+                               for i in range(n)) + " \nZ "
+    return f'<path style="fill:#000000; stroke:none;fill-rule:evenodd;" d="{d}" />'
+
+
+def pad(x, y, w=1.0):
+    return f'<path style="fill:#000000; stroke:none;" d="M {x},{y} \n{x + w},{y} \n{x + w},{y + 1.0} \n{x},{y + 1.0} \nZ" />'
+
+
+class FilledAgainTest(unittest.TestCase):
+    """KiCad draws the arcs of a zone with other corners each time it fills it."""
+    HOLES = [(x, y, 0.5) for x in range(5, 60, 5) for y in range(5, 40, 5)]
+    EDGE = '<path d="M0 0 L60 0" /><path d="M60 0 L60 40" /><path d="M60 40 L0 40" /><path d="M0 40 L0 0" />'
+
+    def pages(self, before, after):
+        side = lambda body: {"pcb": {"b-F_Cu": svg(body, size="297 210"), "b-Edge_Cuts": svg(self.EDGE, size="297 210")}}  # noqa: E731
+        return changes.pages("b", side(before), side(after))
+
+    def test_the_frame_is_where_a_part_moved(self):
+        before = copper(*[(*h, 32) for h in self.HOLES]) + pad(20, 12)
+        after = copper(*[(*h, 24) for h in self.HOLES], (23, 12.5, 0.9, 24)) + pad(22.5, 12)
+        (page,), refilled = self.pages(before, after)
+        self.assertEqual((len(page["areas"]), refilled), (1, []), page["areas"])
+        x, y, w, h = page["areas"][0]
+        self.assertTrue(18 < x < 20 and 24 < x + w < 26 and 10 < y < 12 and h < 5, page["areas"])
+
+    def test_a_layer_only_filled_again_is_said_not_shown(self):
+        pages, refilled = self.pages(copper(*[(*h, 32) for h in self.HOLES]), copper(*[(*h, 24) for h in self.HOLES]))
+        self.assertEqual((pages, refilled), ([], ["Top copper"]))
+
+    def test_a_zone_that_really_changes_is_shown(self):
+        wider = [(x, y, 0.6 if (x, y) == (30, 20) else r, 24) for x, y, r in self.HOLES]
+        (page,), _ = self.pages(copper(*[(*h, 32) for h in self.HOLES]), copper(*wider))
+        self.assertEqual(len(page["areas"]), 1)
+        x, y, w, h = page["areas"][0]
+        self.assertTrue(x < 30 < x + w < 32 and y < 20 < y + h < 22, page["areas"])
+
+    def test_a_pad_moved_a_hair_is_a_change(self):
+        (page,), refilled = self.pages(copper() + pad(20, 12), copper() + pad(20.02, 12))
+        self.assertEqual((len(page["areas"]), refilled), (1, []))
+        (page,), refilled = self.pages(copper() + pad(20, 12) + pad(30, 12), copper() + pad(20, 12))  # and one removed
+        self.assertEqual((len(page["areas"]), refilled), (1, []))
 
 
 class CompareTest(unittest.TestCase):
@@ -78,21 +127,21 @@ class PagesTest(unittest.TestCase):
     def test_titles_order_and_the_mask(self):
         side = lambda body: {"sch": {"b": svg(body), "b-Power": svg(body)},  # noqa: E731
                              "pcb": {"b-F_Mask": svg(body), "b-In2_Cu": svg(body), "b-Edge_Cuts": svg(OTHER)}}
-        found = changes.pages("b", side(TRACK), side(OTHER))
+        found, _ = changes.pages("b", side(TRACK), side(OTHER))
         self.assertEqual([p["title"] for p in found], ["Main sheet", "Power sheet", "Inner copper 2"])  # the mask follows the pads
         self.assertIn("20.0000", found[2]["outline"])
         self.assertLess(found[2]["box"][2], 50)              # the board, not the sheet of paper
-        only_mask = changes.pages("b", {"pcb": {"b-F_Mask": svg(TRACK)}}, {"pcb": {"b-F_Mask": svg(OTHER)}})
+        only_mask, _ = changes.pages("b", {"pcb": {"b-F_Mask": svg(TRACK)}}, {"pcb": {"b-F_Mask": svg(OTHER)}})
         self.assertEqual([p["title"] for p in only_mask], ["Top solder mask"])
 
     def test_layers_from_top_to_bottom(self):
         stems = ["B_Cu", "Edge_Cuts", "F_Cu", "F_Silkscreen", "In10_Cu", "In2_Cu"]
         side = lambda body: {"pcb": {f"b-{s}": svg(body) for s in stems}}  # noqa: E731
-        self.assertEqual([p["page"] for p in changes.pages("b", side(TRACK), side(OTHER))],
+        self.assertEqual([p["page"] for p in changes.pages("b", side(TRACK), side(OTHER))[0]],
                          ["F_Cu", "In2_Cu", "In10_Cu", "B_Cu", "F_Silkscreen", "Edge_Cuts"])
 
     def test_a_sheet_added_or_deleted(self):
-        found = changes.pages("b", {"sch": {"b-Old": svg(TRACK)}}, {"sch": {"b-New": svg(TRACK)}})
+        found, _ = changes.pages("b", {"sch": {"b-Old": svg(TRACK)}}, {"sch": {"b-New": svg(TRACK)}})
         self.assertEqual({p["title"]: p["state"] for p in found}, {"New sheet": "new", "Old sheet": "gone"})
 
 

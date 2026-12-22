@@ -24,6 +24,7 @@ async function openChanges(what, who) {
     const r = await core.invoke("see_changes", { what });
     if (changes !== mine) return; // closed meanwhile
     mine.pages = (r && r.pages) || [];
+    mine.refilled = (r && r.refilled) || [];
     if (!r || r.state !== "done") mine.error = (r && r.message) || "The two versions could not be drawn.";
   } catch (e) {
     if (changes !== mine) return;
@@ -70,6 +71,12 @@ function changesDrawing(page) {
   </svg>`;
 }
 
+/** KiCad draws the edge of a copper zone a little differently each time it fills it. */
+function refilledNote() {
+  const n = (changes.refilled || []).length;
+  return n ? `<p class="changes-refilled">KiCad also filled the copper again on ${plural(n, changes.pages.length ? "more layer" : "layer")}: no edge moved more than 0.05 mm, so there is nothing to see there.</p>` : "";
+}
+
 function renderChanges() {
   changesBox.hidden = !changes;
   if (!changes) { changesBox.innerHTML = ""; return; }
@@ -77,11 +84,11 @@ function renderChanges() {
   let body;
   if (changes.busy) body = `<p class="changes-say" role="status">Drawing both versions with KiCad… The first time takes some seconds.</p>`;
   else if (changes.error) body = `<p class="changes-say" role="alert">${esc(changes.error)}</p>`;
-  else if (!page) body = `<p class="changes-say">Nothing drawn is different. If the files changed, it was in what a drawing doesn't show: rules, net classes, properties of a part…</p>`;
+  else if (!page) body = `<p class="changes-say">Nothing drawn is different. If the files changed, it was in what a drawing doesn't show: rules, net classes, properties of a part…</p>${refilledNote()}`;
   else {
     body = `<div class="changes-body"><nav class="changes-pages" aria-label="Changed pages">${changes.pages.map((p, i) =>
       `<button type="button" data-ch-page="${i}" ${i === changes.page ? 'aria-current="page"' : ""}><strong>${esc(p.title)}</strong>
-        <span>${p.state === "new" ? "new" : p.state === "gone" ? "removed" : plural(p.areas.length, "place")}</span></button>`).join("")}</nav>
+        <span>${p.state === "new" ? "new" : p.state === "gone" ? "removed" : plural(p.areas.length, "place")}</span></button>`).join("")}${refilledNote()}</nav>
       <div class="changes-stage">${changesDrawing(page)}
         <div class="changes-tools">
           <div class="seg" role="group" aria-label="Version shown">${[["both", "Both"], ["before", text.before], ["after", text.after]].map(([k, l]) =>

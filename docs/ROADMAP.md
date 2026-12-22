@@ -775,7 +775,18 @@ Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per P
       (`app/tests/windows/real.mjs` and its workflow, about 9 minutes), not in main.
       Not covered: signing in to GitHub (a local repository stood in for it) and the
       owner's own PC. Seen there: when KiCad fills the copper zones again, small changes all
-      over the board join into one frame almost as big as the board
+      over the board join into one frame almost as big as the board (fixed, next item)
+- [x] **Frames where the change is** (in review, 2026-12-22; owner: "arregla el recuadro").
+      Reproduced with KiCad 10.0.4 on the example: C25 moved 1.5 mm and the zones filled
+      again gave one frame of 55 x 26 mm on six layers. KiCad draws the arcs of a zone with
+      other corners each time it fills it: thousands of corners differ, 95 % of them less than
+      0.01 mm from the old edge. Now a corner of a filled shape counts when it is more than
+      0.05 mm away from the other version's edge (a pad moved a hair still counts), near
+      places are joined by the board's size and not the paper's, and layers with nothing to
+      see are not pages: the window says how many. The same board: the first frame is C25's,
+      6.7 x 4.7 mm. Found on the way: in browsers newer than that Windows machine's WebView2,
+      all the copper in both versions was painted green, as added (a CSS rule that no longer
+      reaches inside `<use>`); v1.8.0 has it
 - [ ] Sign-in through Git for Windows (browser login and LFS included)
 - Before starting: the owner tries KiCad 10's own Version Control menu (commit, switch
   branch, default remote, file status icons; push, pull and merge not confirmed) to see

@@ -1213,7 +1213,8 @@ def cmd_changes(args):
                 continue
             for side, files in zip(drawn, sides):
                 side[kind] = drawings(k, kind, prefix, name, files, args.out)
-        result = {"state": "done", "what": args.what, "name": name, "pages": changes.pages(name, *drawn)}
+        found, refilled = changes.pages(name, *drawn)
+        result = {"state": "done", "what": args.what, "name": name, "pages": found, "refilled": refilled}
         kept = sorted(glob.glob(f"{glob.escape(args.out)}/cache/drawings/*"), key=os.path.getmtime, reverse=True)
         for old in kept[DRAWINGS_KEPT:]:
             shutil.rmtree(old, ignore_errors=True)
@@ -1225,6 +1226,8 @@ def cmd_changes(args):
     print(result.get("message") or f"{len(result['pages'])} pages changed: {out_file} ({result['seconds']} s)")
     for p in result["pages"]:
         print(f"  {p['title']}: {len(p['areas'])} places")
+    if result.get("refilled"):
+        print(f"  Copper filled again, nothing to see: {', '.join(result['refilled'])}")
     return 0 if result["state"] == "done" else 1
 
 

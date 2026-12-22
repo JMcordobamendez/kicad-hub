@@ -533,7 +533,7 @@ await test("KiCad has the files open: close it, try again, or go on after a cras
   await page.close();
 });
 
-const CHANGES = { state: "done", what: "saved", name: "riego", pages: [
+const CHANGES = { state: "done", what: "saved", name: "riego", refilled: ["Inner copper 1", "Bottom copper"], pages: [
   { kind: "sch", page: "Power", title: "Power sheet", state: "same", box: [0, 0, 297, 210], areas: [[50, 50, 10, 5], [200, 150, 4, 4]],
     same: '<path class="s" stroke-width="0.2" d="M 10 10 L 280 10"/>', gone: '<path class="s" stroke-width="0.2" d="M 50 50 L 60 55"/>',
     new: '<path class="s" stroke-width="0.2" d="M 200 150 L 204 154"/>' },
@@ -552,6 +552,7 @@ await test("see what changed: pages, both versions, zoom, and back", async () =>
   assert.deepEqual((await page.evaluate(() => window.calls)).at(-1), ["see_changes", { what: "saved" }]);
   assert.deepEqual(await page.$$eval(".changes-pages button", (b) => b.map((x) => x.textContent.replace(/\s+/g, " ").trim())),
                    ["Power sheet 2 places", "Top copper 1 place"]);
+  assert.match(await page.textContent(".changes-refilled"), /filled the copper again on 2 more layers/);
   if (shots) await page.screenshot({ path: join(shots, "changes.png") });
   const box = () => page.getAttribute(".sheet", "viewBox").then((v) => v.split(" ").map(Number));
   const all = await box();
@@ -577,6 +578,35 @@ await test("see what changed: pages, both versions, zoom, and back", async () =>
   await page.close();
 });
 
+await test("copper in both versions is painted as the same, not as added", async () => {
+  const versions = { ...fixture("status-tidy.json").versions, git: true, repo: true, head: "744cb38", branch: "main", default: "main",
+    changed: [{ path: "hw/riego.kicad_pcb", what: "Board", how: "changed" }] };
+  const page = await open({ ...base, status: { ...fixture("status-tidy.json"), versions } });
+  await page.evaluate((c) => { window.CHANGES = c; }, { state: "done", pages: [
+    { kind: "pcb", page: "F_Cu", title: "Top copper", state: "same", box: [0, 0, 60, 40], areas: [[0, 0, 60, 40]], outline: "", same: "",
+      gone: '<path class="f" d="M 10 10 40 10 40 30 10 30 Z"/>', new: '<path class="f" d="M 20 10 50 10 50 30 20 30 Z"/>' }] });
+  await page.click(".versions [data-see='saved']");
+  await page.waitForSelector(".sheet");
+  const at = await page.evaluate(() => [15, 30, 45].map((x) => {
+    const p = new DOMPoint(x, 20).matrixTransform(document.querySelector(".sheet").getScreenCTM());
+    return { x: Math.round(p.x), y: Math.round(p.y) };
+  }));
+  const colours = [];
+  for (const { x, y } of at) {
+    const dot = (await page.screenshot({ clip: { x, y, width: 1, height: 1 } })).toString("base64");
+    colours.push(await page.evaluate(async (data) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      const canvas = document.createElement("canvas"), draw = canvas.getContext("2d");
+      draw.drawImage(image, 0, 0);
+      return [...draw.getImageData(0, 0, 1, 1).data].slice(0, 3).join();
+    }, dot));
+  }
+  assert.deepEqual(colours, ["211,50,42", "207,214,209", "11,143,75"]);          // removed, the same, added
+  await page.close();
+});
+
 await test("both sides of a conflict can be seen before choosing; what goes wrong is said", async () => {
   const versions = { ...fixture("status-tidy.json").versions, git: true, repo: true, head: "744cb38", changed: [], branch: "main", default: "main",
     remote: true, behind: 1, conflicts: [{ path: "hw/riego.kicad_pcb", what: "Board" }],
@@ -595,9 +625,10 @@ await test("both sides of a conflict can be seen before choosing; what goes wron
   await page.waitForSelector("#changes [role='alert']");
   assert.equal(await page.textContent("#changes [role='alert']"), "KiCad was not found.");
   await page.click("[data-ch='close']");
-  await page.evaluate(() => { window.CHANGES = { state: "done", pages: [] }; });
+  await page.evaluate(() => { window.CHANGES = { state: "done", pages: [], refilled: ["Top copper"] }; });
   await page.click(".modal [data-see='conflict']");
   await page.waitForSelector(".changes-say:not([role])");
+  assert.match(await page.textContent(".changes-refilled"), /again on 1 layer:/);
   await page.close();
 });
 
