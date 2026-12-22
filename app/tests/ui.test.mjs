@@ -31,6 +31,7 @@ function mockCore(initial) {
       if (name === "set_theme") state = { ...state, theme: args.theme };
       if (name === "set_mode") state = { ...state, mode: args.mode };
       if (name === "check_now") state = { ...state, checking: true };
+      if (name === "choose_project" && window.CHOOSE_ERROR) throw window.CHOOSE_ERROR;
       if (name === "choose_project") state = { ...state, project: window.NEXT_PROJECT || state.project };
       if (name === "show_in_kicad") return window.SHOWN || { ok: true, message: "Selected 2 items in KiCad." };
       if (name === "prepare_order") {
@@ -362,6 +363,8 @@ await test("parts: the board drawn, the BOM grouped, a line lights its parts up"
   assert.ok(lit.length > 0);
   assert.ok(await page.$eval(".pcb", (e) => e.classList.contains("dim")));
   assert.ok((await page.$$eval(".labels text", (e) => e.map((t) => t.textContent))).includes(lit[0]));
+  assert.equal(await page.$$eval(".labels .ring", (e) => e.length), lit.length);   // to find it on a big board
+  assert.equal(await page.textContent(".g-row[data-g='0'] .fpname"), "C_0402");
   if (shots) await page.screenshot({ path: join(shots, "parts.png") });
   await page.close();
 });
@@ -416,6 +419,45 @@ await test("versions in the strip: one button", async () => {
   await page.click(".side-save");
   assert.equal(await page.isVisible(".modal-card"), true);
   if (shots) await page.screenshot({ path: join(shots, "side-save.png"), fullPage: true });
+  await page.close();
+});
+
+await test("files changed on both sides: the engine waits, the app asks, and does not ask twice", async () => {
+  const conflict = { version: 1, state: "conflict", headline: "Some files were changed on both sides.", checked_at: "2026-12-22T10:00:00+01:00",
+    detail: "Keep one side of each file to go on.", indicators: fixture("status-tidy.json").indicators, items: [],
+    versions: { git: true, repo: true, head: "744cb38", branch: "main", default: "main", remote: true, changed: [],
+                conflicts: [{ path: "hw/riego.kicad_pcb", what: "Board" }] } };
+  const page = await open({ ...base, status: conflict });
+  assert.equal(await page.textContent(".head .headline"), "Some files were changed on both sides.");
+  assert.equal(await page.$(".problem"), null);                                 // a question, not a failure
+  await page.click("[data-act='conflict-go']");
+  await page.waitForSelector(".modal", { state: "detached" });                  // settled, though the check goes on
+  await page.evaluate((s) => window.pushState(s), { ...base, status: conflict, checking: true });
+  assert.equal(await page.$(".modal"), null);
+  await page.evaluate((s) => window.pushState(s), { ...base, status: { ...conflict, checked_at: "2026-12-22T11:00:00+01:00" } });
+  assert.ok(await page.$(".modal"));                                            // another update, another question
+  await page.close();
+});
+
+await test("an order of an earlier design says so", async () => {
+  const order = { ...fixture("order-done.json"), design: "aaaa" };
+  const status = { ...fixture("status-tidy.json"), design: "aaaa" };
+  const page = await open({ ...base, status, order });
+  assert.equal(await page.$(".order-old"), null);
+  assert.match(await page.textContent(".order-card"), /Prepared 27 Nov, \d\d:52, in 3 min/);      // not today: the day too
+  await page.evaluate((s) => window.pushState(s), { ...base, status: { ...status, design: "bbbb" }, order });
+  assert.match(await page.textContent(".order-old"), /The board has changed since this was prepared/);
+  assert.doesNotMatch(await page.textContent(".order-card"), /Fab package ready/);
+  if (shots) await page.screenshot({ path: join(shots, "order-old.png") });
+  await page.close();
+});
+
+await test("a wrong folder is said beside the button, and the open project stays", async () => {
+  const page = await open(base);
+  await page.evaluate(() => { window.CHOOSE_ERROR = "There is no KiCad project (.kicad_pro file) in C:/photos."; });
+  await page.click(".nav [data-act='choose']");
+  await page.waitForSelector(".choose-note");
+  assert.equal(await page.textContent(".head .headline"), "No errors. Six small things left to tidy up.");
   await page.close();
 });
 

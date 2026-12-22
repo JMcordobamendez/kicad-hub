@@ -164,6 +164,9 @@ h1, h2 { font-family: var(--display); font-weight: 700; margin: 0; }
 .order-card .pill.primary { align-self: stretch; }
 .tag-pill { border-color: var(--tag-ink); color: var(--tag-ink); min-height: 40px; }
 .order-card .said.bad { color: var(--tag-ink); }
+.order-old { margin: 0; padding: 12px 14px; border-radius: 14px; background: var(--pad); color: var(--on-pad); font-size: 14px; }
+.choose-note { margin: 0; padding: 0 10px; font-size: 13.5px; font-weight: 600; color: var(--on-mask); overflow-wrap: anywhere; }
+.welcome-card .choose-note { padding: 0; color: var(--on-mask); }
 .side-order { display: none; }
 
 /* --- versions ------------------------------------------------------------------------------ */
@@ -230,12 +233,13 @@ h1, h2 { font-family: var(--display); font-weight: 700; margin: 0; }
 .pcb .hl .cu { fill: #fff6d6; }
 .pcb .hl .cu.pin1 { fill: #ffffff; stroke: var(--mask); stroke-width: 0.08; }
 .pcb .hl .court { stroke: #f4f5ef; stroke-width: 0.3; }
+.pcb .labels .ring { fill: none; stroke: var(--pad); pointer-events: none; }
 .pcb .labels text { fill: #ffffff; font-family: var(--mono); font-weight: 500; text-anchor: middle; dominant-baseline: central;
   paint-order: stroke; stroke: var(--mask); stroke-width: 0.35; pointer-events: none; }
 .bom-panel { flex: 1 1 400px; min-width: 0; padding: 18px 20px; border-radius: 32px; background: var(--surface); }
 .bom-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .bom-table td:first-child { width: 30px; }
-.bom-table .refs { width: 42%; }
+.bom-table .refs { width: 40%; }
 .bom-table th { text-align: left; font-size: 12.5px; color: var(--muted); font-weight: 600; padding: 4px 6px 8px; }
 .bom-table td { padding: 8px 6px; border-top: 2px dashed var(--dash); vertical-align: middle; }
 .bom-table .refs { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }

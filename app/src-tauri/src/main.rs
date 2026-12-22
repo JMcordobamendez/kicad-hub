@@ -146,16 +146,24 @@ fn git_bin() -> PathBuf {
 /// Run git in a folder; its output, or its last error line in plain text.
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let out = quiet(Command::new(git_bin()).arg("-C").arg(dir).args(args))
+        .env("GIT_TERMINAL_PROMPT", "0") // there is no terminal: signing in is a window or the browser
         .stdin(Stdio::null())
         .output()
         .map_err(|_| "Saving versions needs Git: install Git for Windows (git-scm.com), then try again.".to_string())?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     } else {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let last = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("git failed").trim().to_string();
-        Err(last.trim_start_matches("fatal: ").trim_start_matches("error: ").to_string())
+        Err(git_error(&String::from_utf8_lossy(&out.stderr)))
     }
+}
+
+/// The line of git's messages that says what went wrong: its last lines are often advice
+/// ("hint: See the 'Note about fast-forwards'…").
+fn git_error(err: &str) -> String {
+    let lines: Vec<&str> = err.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("hint:")).collect();
+    let line = lines.iter().rev().find(|l| l.starts_with("fatal:") || l.starts_with("error:")).or(lines.last());
+    let line = line.copied().unwrap_or("git failed");
+    line.trim_start_matches("fatal: ").trim_start_matches("error: ").to_string()
 }
 
 /// The top of the git repository the folder is in, else the folder itself (as the plugin).
@@ -172,24 +180,46 @@ fn work_folder(dir: &Path) -> PathBuf {
     dir.to_path_buf()
 }
 
-/// The project in a folder the user picked: the folder must hold one .kicad_pro.
-fn resolve(dir: &Path) -> Result<Project, String> {
-    let entries = fs::read_dir(dir).map_err(|e| format!("Can't open {}: {e}", dir.display()))?;
-    let mut pros: Vec<PathBuf> = entries
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().map_or(false, |x| x == "kicad_pro"))
-        .collect();
+/// The .kicad_pro files in a folder, or else in the folders below it (a repository often
+/// keeps the board in hardware/<name>); not in hidden folders nor KiCad's backups.
+fn projects_in(dir: &Path, depth: usize) -> std::io::Result<Vec<PathBuf>> {
+    let (mut pros, mut folders) = (vec![], vec![]);
+    for p in fs::read_dir(dir)?.filter_map(|e| e.ok().map(|e| e.path())) {
+        let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+        if p.extension().map_or(false, |x| x == "kicad_pro") {
+            pros.push(p);
+        } else if depth > 0 && !name.starts_with('.') && !name.ends_with("-backups") && name != "node_modules" && p.is_dir() {
+            folders.push(p);
+        }
+    }
+    if pros.is_empty() {
+        for f in folders {
+            pros.extend(projects_in(&f, depth - 1).unwrap_or_default());
+        }
+    }
     pros.sort();
+    Ok(pros)
+}
+
+/// The project of a folder the user picked: the one in it, or the only one below it.
+fn resolve(dir: &Path) -> Result<Project, String> {
+    let mut pros = projects_in(dir, 4).map_err(|e| format!("Can't open {}: {e}", plain(dir)))?;
     let pro = match pros.len() {
-        0 => return Err(format!("There is no KiCad project (.kicad_pro file) in {}.", dir.display())),
+        0 => return Err(format!("There is no KiCad project (.kicad_pro file) in {}.", plain(dir))),
         1 => pros.remove(0),
-        _ => return Err(format!("{} holds more than one KiCad project: choose the folder of one.", dir.display())),
+        _ => {
+            let some: Vec<String> = pros.iter().take(5).map(|p| plain(p.strip_prefix(dir).unwrap_or(p))).collect();
+            return Err(format!("{} holds more than one KiCad project: choose the folder of one ({}).", plain(dir), some.join(", ")));
+        }
     };
     let name = pro.file_stem().unwrap_or_default().to_string_lossy().to_string();
+    let dir = pro.parent().unwrap_or(dir);
     let dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     let work = work_folder(&dir);
     let work = fs::canonicalize(&work).unwrap_or(work);
     let rel = dir.strip_prefix(&work).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+    // "." for the top itself: with "" the engine looks for a project in the whole repository
+    let rel = if rel.is_empty() { ".".to_string() } else { rel };
     Ok(Project { dir: plain(&dir), work: plain(&work), name, rel })
 }
 
@@ -322,13 +352,19 @@ fn open_project(app: &AppHandle, shared: &Shared, dir: &Path) -> Result<(), Stri
 
 // --- the engine ------------------------------------------------------------------------------
 
+/// The folder of the files bundled with the app. Without Windows' \\?\ prefix: with it, a
+/// path with ".." (the engine's way to its fab profiles) is not found.
+fn resources(app: &AppHandle) -> Option<PathBuf> {
+    app.path().resource_dir().ok().map(|d| PathBuf::from(plain(&d)))
+}
+
 /// The Python that runs the engine: $KICAD_HUB_PYTHON, the one bundled with the app
 /// (resources/python), else python3 / python on the PATH (a build from the repository).
 fn python(app: &AppHandle) -> PathBuf {
     if let Some(p) = std::env::var_os("KICAD_HUB_PYTHON") {
         return PathBuf::from(p);
     }
-    if let Ok(res) = app.path().resource_dir() {
+    if let Some(res) = resources(app) {
         for c in [res.join("python").join("python.exe"), res.join("python").join("bin").join("python3")] {
             if c.is_file() {
                 return c;
@@ -343,7 +379,7 @@ fn engine(app: &AppHandle) -> PathBuf {
     if let Some(p) = std::env::var_os("KICAD_HUB_ENGINE") {
         return PathBuf::from(p);
     }
-    if let Ok(res) = app.path().resource_dir() {
+    if let Some(res) = resources(app) {
         let c = res.join("engine").join("scripts").join("kicad_hub.py");
         if c.is_file() {
             return c;
@@ -383,8 +419,14 @@ fn check(app: &AppHandle, shared: &Shared) {
                 cmd.stdout(log).stderr(err);
             }
         }
+        let written = || fs::metadata(out.join("status.json")).and_then(|m| m.modified()).ok();
+        let before = written();
         let problem = match quiet(&mut cmd).status() {
-            Ok(_) => None, // a failed check still writes status.json, with what went wrong
+            Ok(code) if !code.success() && written() == before => {
+                // not even the engine's own "failed" status: the last result is not today's
+                Some("The check stopped before it could say why.".to_string())
+            }
+            Ok(_) => None, // a failed check writes status.json, with what went wrong
             Err(e) => Some(format!("{} could not start: {e}", python.display())),
         };
         {
@@ -469,11 +511,17 @@ fn prepare(app: &AppHandle, shared: &Shared) -> Result<(), String> {
 
 /// Show a file in the system's file manager (the fab package's zip).
 fn reveal(path: &Path) -> Result<(), String> {
-    let mut cmd = if cfg!(windows) {
+    #[cfg(windows)]
+    {
+        // explorer wants backslashes, and the quotes around the path only: /select,"C:\a b\c.zip"
+        use std::os::windows::process::CommandExt;
         let mut c = Command::new("explorer");
-        c.arg(format!("/select,{}", path.display()));
-        c
-    } else if cfg!(target_os = "macos") {
+        c.raw_arg(format!("/select,\"{}\"", plain(path).replace('/', "\\")));
+        return c.spawn().map(|_| ()).map_err(|e| format!("Can't open the folder: {e}"));
+    }
+    #[cfg(not(windows))]
+    {
+    let mut cmd = if cfg!(target_os = "macos") {
         let mut c = Command::new("open");
         c.arg("-R").arg(path);
         c
@@ -483,6 +531,7 @@ fn reveal(path: &Path) -> Result<(), String> {
         c
     };
     cmd.spawn().map(|_| ()).map_err(|e| format!("Can't open the folder: {e}"))
+    }
 }
 
 // --- the window ------------------------------------------------------------------------------
@@ -493,14 +542,21 @@ fn apply_mode(window: &WebviewWindow, mode: &str) {
     let scale = monitor.scale_factor();
     let area = monitor.work_area();
     let (pos, size) = (area.position, area.size);
+    let _ = window.unmaximize();
+    // set_size is the inside of the window: leave room for its title bar and borders, or the
+    // bottom of the strip ends up under the taskbar
+    let frame = match (window.outer_size(), window.inner_size()) {
+        (Ok(o), Ok(i)) => (o.width.saturating_sub(i.width), o.height.saturating_sub(i.height)),
+        _ => (0, 0),
+    };
+    let room = (size.width.saturating_sub(frame.0), size.height.saturating_sub(frame.1));
     if mode == "side" {
-        let w = (SIDE_WIDTH * scale).round() as u32;
-        let _ = window.unmaximize();
-        let _ = window.set_size(PhysicalSize::new(w.min(size.width), size.height));
-        let _ = window.set_position(PhysicalPosition::new(pos.x + size.width as i32 - w as i32, pos.y));
+        let w = ((SIDE_WIDTH * scale).round() as u32).min(room.0);
+        let _ = window.set_size(PhysicalSize::new(w, room.1));
+        let _ = window.set_position(PhysicalPosition::new(pos.x + size.width as i32 - (w + frame.0) as i32, pos.y));
     } else {
-        let w = ((FULL.0 * scale).round() as u32).min(size.width);
-        let h = ((FULL.1 * scale).round() as u32).min(size.height);
+        let w = ((FULL.0 * scale).round() as u32).min(room.0);
+        let h = ((FULL.1 * scale).round() as u32).min(room.1);
         let _ = window.set_size(PhysicalSize::new(w, h));
         let _ = window.center();
     }
@@ -519,9 +575,7 @@ async fn choose_project(app: AppHandle, shared: State<'_, Shared>) -> Result<Vie
     let Some(folder) = picked else { return Ok(view(&shared.lock().unwrap())) }; // cancelled
     let dir = folder.into_path().map_err(|e| e.to_string())?;
     let shared: Shared = shared.inner().clone();
-    if let Err(e) = open_project(&app, &shared, &dir) {
-        shared.lock().unwrap().problem = Some(e);
-    }
+    open_project(&app, &shared, &dir)?; // a wrong folder: said beside the button, the open project stays
     let v = view(&shared.lock().unwrap());
     Ok(v)
 }
@@ -572,12 +626,18 @@ fn save(project: &Project, message: &str, name: Option<String>, email: Option<St
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(|f| f.get("path").and_then(Value::as_str).map(str::to_string)).collect())
         .unwrap_or_default();
+    // the list is from the last check: a new file removed since would stop git ("did not match")
+    let paths: Vec<String> = paths.into_iter()
+        .filter(|p| work.join(p).exists() || git(work, &["ls-files", "--", p]).map_or(false, |o| !o.is_empty()))
+        .collect();
     if paths.is_empty() {
         return Err("Nothing has changed since the last saved version.".into());
     }
-    let mut add = vec!["add", "-A", "--"];
-    add.extend(paths.iter().map(String::as_str));
-    git(work, &add)?;
+    for some in paths.chunks(100) { // Windows takes 32,000 characters in one command
+        let mut add = vec!["add", "-A", "--"];
+        add.extend(some.iter().map(String::as_str));
+        git(work, &add)?;
+    }
     git(work, &["commit", "-q", "-m", message])?;
     Ok(())
 }
@@ -697,12 +757,19 @@ fn send_for_review(project: &Project, open: &dyn Fn(&str) -> Result<(), String>)
         return Err("Start a change first: there is no branch to send.".into());
     }
     git(Path::new(&project.work), &["push", "-q", "-u", "origin", &branch])
-        .map_err(|e| format!("GitHub did not take it: {e}"))?;
+        .map_err(|e| push_error(&e))?;
     if branch != default && !github.is_empty() {
         open(&format!("{github}/compare/{default}...{branch}?expand=1"))?;
         return Ok("Sent. GitHub opens in your browser: press \"Create pull request\" to ask for the review.".into());
     }
     Ok("Sent to GitHub.".into())
+}
+
+fn push_error(e: &str) -> String {
+    if e.contains("failed to push some refs") || e.contains("rejected") {
+        return "GitHub has versions you don't have yet: press Update, then send again.".into();
+    }
+    format!("GitHub did not take it: {e}")
 }
 
 /// Update: bring the versions others sent. KiCad files can't be combined line by line, so
@@ -752,8 +819,11 @@ fn keep_one_side(project: &Project, keep: &std::collections::BTreeMap<String, St
     }
     for (path, side) in keep {
         let flag = if side == "theirs" { "--theirs" } else { "--ours" };
-        git(work, &["checkout", flag, "--", path])?;
-        git(work, &["add", "--", path])?;
+        if git(work, &["checkout", flag, "--", path]).is_ok() {
+            git(work, &["add", "--", path])?;
+        } else {
+            git(work, &["rm", "-q", "--", path])?; // the side kept is the one that deleted the file
+        }
     }
     if !git(work, &["diff", "--name-only", "--diff-filter=U"])?.is_empty() {
         return Err("Choose a side for every file.".into());
@@ -906,7 +976,7 @@ struct Shown {
 
 /// The helper that talks to KiCad: the copy bundled with the app, else the repository's.
 fn helper(app: &AppHandle) -> PathBuf {
-    if let Ok(res) = app.path().resource_dir() {
+    if let Some(res) = resources(app) {
         let c = res.join("helper").join("show_in_kicad.py");
         if c.is_file() {
             return c;
@@ -1083,13 +1153,45 @@ mod tests {
         let p = resolve(&dir).unwrap();
         fs::write(dir.join("riego.kicad_pcb"), "(kicad_pcb (moved))").unwrap();
         fs::create_dir_all(dir.join(OUT)).unwrap();
-        let status = serde_json::json!({"versions": {"changed": [{"path": "riego.kicad_pcb"}]}});
+        // the second one was new at the check and is gone now
+        let status = serde_json::json!({"versions": {"changed": [{"path": "riego.kicad_pcb"}, {"path": "gone.step"}]}});
         fs::write(dir.join(OUT).join("status.json"), status.to_string()).unwrap();
         assert!(save(&p, "  ", None, None).unwrap_err().contains("what you changed"));
         save(&p, "Moved the USB connector", None, None).unwrap();
         assert_eq!(git(&dir, &["log", "-1", "--format=%s"]).unwrap(), "Moved the USB connector");
         assert_eq!(git(&dir, &["status", "--porcelain", "--", "riego.kicad_pcb"]).unwrap(), "");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_project_below_the_folder_picked() {
+        let root = tmp("below");
+        let board = root.join("hardware").join("riego");
+        fs::create_dir_all(&board).unwrap();
+        fs::create_dir_all(root.join("riego-backups")).unwrap();
+        fs::write(root.join("riego-backups").join("old.kicad_pro"), "{}").unwrap();
+        project_in(&board);
+        git(&root, &["init", "-q"]).unwrap();
+        let p = resolve(&root).unwrap(); // the repository's folder: its only board
+        assert_eq!((p.name.as_str(), p.rel.as_str()), ("riego", "hardware/riego"));
+        fs::create_dir_all(root.join("other")).unwrap();
+        fs::write(root.join("other").join("b.kicad_pro"), "{}").unwrap();
+        assert!(resolve(&root).unwrap_err().contains("more than one"));
+        // a project at the top is the one picked, whatever there is below; "." for the engine
+        fs::write(root.join("top.kicad_pro"), "{}").unwrap();
+        let p = resolve(&root).unwrap();
+        assert_eq!((p.name.as_str(), p.rel.as_str()), ("top", "."));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn what_git_says_went_wrong() {
+        let push = "To github.com:a/b\n ! [rejected] main -> main (fetch first)\nerror: failed to push some refs to 'x'\n\
+                    hint: Updates were rejected\nhint: See the 'Note about fast-forwards' for details.\n";
+        assert_eq!(git_error(push), "failed to push some refs to 'x'");
+        assert!(push_error(&git_error(push)).contains("press Update"));
+        assert_eq!(git_error("warning: x\nfatal: not a git repository\n"), "not a git repository");
+        assert_eq!(git_error(""), "git failed");
     }
 
     #[test]
@@ -1161,6 +1263,21 @@ mod tests {
         assert_eq!(fs::read_to_string(ana_dir.join("riego.kicad_pcb")).unwrap(), "(kicad_pcb (luis))");
         assert_eq!(git(&ana_dir, &["status", "--porcelain"]).unwrap(), "");
         assert_eq!(update(&ana).unwrap(), "Already up to date.");
+
+        // Luis sends again; Ana sends without updating: she is told to update, not git's advice
+        fs::write(luis_dir.join("riego.kicad_pcb"), "(kicad_pcb (luis 2))").unwrap();
+        git(&luis_dir, &["commit", "-q", "-am", "Luis again"]).unwrap();
+        git(&luis_dir, &["push", "-q", "origin", "main"]).unwrap();
+        versions(&ana, serde_json::json!({"changed": [], "remote": true, "branch": "main", "default": "main"}));
+        assert!(send_for_review(&ana, &|_| Ok(())).unwrap_err().contains("press Update"));
+
+        // Ana deletes the file Luis changed: keeping hers keeps it deleted
+        git(&ana_dir, &["rm", "-q", "riego.kicad_pcb"]).unwrap();
+        git(&ana_dir, &["commit", "-q", "-m", "No board"]).unwrap();
+        assert!(update(&ana).unwrap().contains("both sides"));
+        keep.insert("riego.kicad_pcb".to_string(), "mine".to_string());
+        assert!(keep_one_side(&ana, &keep, false).unwrap().starts_with("Updated."));
+        assert!(!ana_dir.join("riego.kicad_pcb").exists());
         let _ = fs::remove_dir_all(&root);
     }
 

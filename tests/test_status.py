@@ -105,6 +105,13 @@ class SentencesTest(Project):
         self.assertEqual(row["detail"], "They are 0.002 mm apart. They need 0.15 mm.")
         self.assertEqual(row["ref"], "TP2 · U1")
 
+    def test_close_is_not_on_top(self):
+        self.drc([violation("silk_overlap", "Silkscreen overlap (silk clearance 0.1500 mm; actual 0.1378 mm)",
+                            ("Circle", "silk-tp2"), ("Reference field of U1", "name-u1"))])
+        row = self.build()["items"][0]
+        self.assertEqual(row["title"], "The silkscreen of TP2 is too close to the name of U1")
+        self.assertEqual(row["detail"], "They are 0.138 mm apart. They need 0.15 mm.")
+
     def test_numbers_with_a_rule_name_that_has_a_length(self):
         # the last two lengths are what is needed and what was found, even after "JLC 0.2mm"
         self.drc([violation("clearance", "Clearance violation (rule 'JLC 0.2mm' clearance 0.2000 mm; actual "
@@ -294,6 +301,60 @@ class StatusCommandTest(EngineCase):
         v = self.load(".kicad-hub/status.json")["versions"]
         self.assertFalse(v["repo"])
 
+    def start_repository(self):
+        self.git("-c", "init.defaultBranch=main", "init", "-q")
+        self.put(".gitignore", ".kicad-hub/\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "first")
+
+    def test_files_changed_on_both_sides_wait_for_a_choice(self):
+        # KiCad can't open a board with git's conflict marks: the app has to ask first
+        self.put("hw/Alimentación.kicad_sch", "R9 1k\n")
+        self.start_repository()
+        self.git("switch", "-q", "-c", "theirs")
+        self.put("hw/Alimentación.kicad_sch", "R9 2k\n")
+        self.git("commit", "-q", "-am", "theirs")
+        self.git("switch", "-q", "main")
+        self.put("hw/Alimentación.kicad_sch", "R9 3k\n")
+        self.git("commit", "-q", "-am", "mine")
+        with self.assertRaises(Exception):
+            self.git("merge", "-q", "theirs")
+        os.environ["FAKE_FAIL"] = "1"                                      # as KiCad on such a file
+        self.assertEqual(self.status()[0], 0)
+        s = self.load(".kicad-hub/status.json")
+        self.assertEqual((s["state"], s["headline"]), ("conflict", "Some files were changed on both sides."))
+        self.assertEqual(s["versions"]["conflicts"],
+                         [{"path": "hw/Alimentación.kicad_sch", "what": "Schematic, Alimentación sheet"}])
+
+    def test_an_unexpected_error_does_not_leave_the_last_result(self):
+        self.assertEqual(self.status("--base", "none")[0], 0)
+        self.assertEqual(self.load(".kicad-hub/status.json")["state"], "done")
+        real = status.build
+        self.addCleanup(setattr, status, "build", real)
+        status.build = lambda *a, **k: {}["a bug"]
+        with self.assertRaises(KeyError):
+            self.status("--base", "none")
+        s = self.load(".kicad-hub/status.json")
+        self.assertEqual((s["state"], s["detail"]), ("failed", "KeyError: 'a bug'"))
+
+    def test_a_base_left_by_a_stopped_run_does_not_stop_the_comparison(self):
+        self.start_repository()
+        self.put("hw/board.kicad_sch", "R1 10k\nU1 nRF54\nC1 100nF\n")
+        self.put(".kicad-hub-base/hw/old.kicad_sch", "left behind")        # git knows nothing of it
+        self.assertEqual(self.status()[0], 0)
+        self.assertEqual(self.load(".kicad-hub/status.json")["bom"]["added"], ["C1"])
+        self.assertFalse(os.path.exists(".kicad-hub-base"))
+
+    def test_the_design_s_fingerprint(self):
+        first = status.design_id("hw")
+        self.put("hw/board.kicad_prl", "window layout")
+        self.put("hw/board-backups/board.kicad_pcb", "old")
+        self.assertEqual(status.design_id("hw"), first)                    # not the design
+        self.put("hw/board.kicad_sch", "R1 22k\n")
+        self.assertNotEqual(status.design_id("hw"), first)
+        self.assertEqual(self.status("--base", "none")[0], 0)
+        self.assertEqual(self.load(".kicad-hub/status.json")["design"], status.design_id("hw"))
+
     def test_a_failure_is_written_too(self):
         os.environ["FAKE_FAIL"] = "1"
         code, _, err = self.status("--base", "none")
@@ -301,6 +362,7 @@ class StatusCommandTest(EngineCase):
         s = self.load(".kicad-hub/status.json")
         self.assertEqual((s["state"], s["headline"]), ("failed", "The check could not run."))
         self.assertIn("did not write", s["detail"])
+        self.assertIn("git", s["versions"])                                # Save version still works
 
 
 class OrderTest(unittest.TestCase):

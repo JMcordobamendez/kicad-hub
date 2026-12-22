@@ -1005,6 +1005,7 @@ class RunTest(EngineCase):
         self.assertEqual((order["state"], order["package"]["name"]), ("done", "board-B-fab.zip"))
         self.assertIn("datasheets", order)
         self.assertIsInstance(order["seconds"], float)
+        self.assertRegex(order["design"], "^[0-9a-f]{16}$")   # to tell when the board changed since
 
     def test_no_base_and_most_steps_skipped(self):
         self.commit()
