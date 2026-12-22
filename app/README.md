@@ -49,6 +49,9 @@ other: removed in red, added in green, the same in grey, for each schematic shee
 board layer that changed, with zoom and "Next place". Also what others sent before an
 Update, and both sides before keeping one (`kicad_hub.py changes`, `ui/changes.js`).
 
+**How to fix it**, under each row of the list, opens the steps in KiCad with a drawing of
+before and after. They are in [ui/guides.js](ui/guides.js), by kind of row.
+
 **What it costs** has two parts: the price of the parts for each batch, and an estimate of
 having 5 boards made, bare or with the parts soldered. The estimate uses the prices JLCPCB
 publishes ([prices.json](../fab-profiles/jlcpcb/prices.json), with the day they were read),
@@ -108,7 +111,7 @@ cargo run --manifest-path app/src-tauri/Cargo.toml
 ## Tests
 
 ```
-NODE_PATH=$(npm root -g) node app/tests/ui.test.mjs [--shots DIR]   # the page (Playwright)
+NODE_PATH=$(npm root -g) node app/tests/ui.test.mjs [--shots DIR] [--part 1/4]   # the page (Playwright)
 cargo test --manifest-path app/src-tauri/Cargo.toml                  # the core
 ```
 

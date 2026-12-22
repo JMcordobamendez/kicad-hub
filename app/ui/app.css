@@ -122,7 +122,7 @@ h1, h2 { font-family: var(--display); font-weight: 700; margin: 0; }
   padding-bottom: 12px; }
 .card-head h2 { font-size: 26px; letter-spacing: -0.02em; }
 .rows { list-style: none; margin: 0; padding: 0; }
-.row { display: flex; align-items: center; gap: 10px 18px; padding: 14px 0; border-top: 2px dashed var(--dash); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 14px 0; border-top: 2px dashed var(--dash); }
 .row-main { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px 18px; }
 .chip {
   flex: none; width: 124px; padding: 7px 8px; border-radius: 10px; background: var(--chip); text-align: center;
@@ -141,6 +141,36 @@ h1, h2 { font-family: var(--display); font-weight: 700; margin: 0; }
 .row .pill { flex: none; }
 .row-title { font-weight: 700; }
 .row-detail { color: var(--muted); font-size: 14px; }
+.how { align-self: flex-start; margin-top: 3px; padding: 3px 0; border: 0; background: none; color: var(--link); font: inherit;
+  font-size: 14px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.how::after { content: " ▾"; }
+.how[aria-expanded="true"]::after { content: " ▴"; }
+.guide { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 14px 26px; padding: 16px 18px; border-radius: 18px;
+  background: var(--chip); cursor: auto; }
+.guide ol { flex: 1 1 300px; margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; font-size: 15px; }
+.guide li::marker { font-weight: 700; }
+.guide kbd { padding: 1px 7px; border: 1.5px solid var(--muted); border-radius: 6px; background: var(--surface); font-family: var(--mono); font-size: 13px; }
+.guide-art { flex: 0 1 240px; width: 240px; max-width: 100%; height: auto; }
+.guide-art :is(.g-line, .g-wire, .g-track, .g-rats, .g-bad, .g-good, .g-arrow, .g-field) { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.g-cu { fill: var(--pad); }
+.g-track { stroke: var(--board); stroke-width: 7; }
+.g-track.g-other { stroke: var(--pad); }
+.g-track.g-thin { stroke-width: 2.5; }
+.g-track.g-thick { stroke-width: 12; }
+.g-ring { fill: none; stroke: var(--pad); stroke-width: 11; }
+.g-ring.g-thin { stroke-width: 3; }
+.g-line { stroke: var(--muted); stroke-width: 2; }
+.g-wire { stroke: var(--ok); stroke-width: 2.5; }
+.g-rats { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 3 4; }
+.g-bad { stroke: var(--error); stroke-width: 2.5; }
+.g-good { stroke: var(--ok); stroke-width: 3.5; }
+.g-ok { fill: var(--ok); }
+.g-dot { fill: var(--muted); }
+.g-arrow { stroke: var(--ink); stroke-width: 2.5; }
+.g-field { stroke: var(--muted); stroke-width: 1.5; fill: var(--surface); }
+.g-field.g-empty { stroke: var(--error); stroke-dasharray: 4 4; }
+.g-ink { fill: var(--ink); font-family: var(--mono); font-size: 14px; font-weight: 600; }
+.g-mid { text-anchor: middle; }
 .said { font-size: 13.5px; font-weight: 600; margin-top: 4px; }
 .said.good { color: var(--ok); }
 .said.bad { color: var(--ink); }
