@@ -81,7 +81,8 @@ h1, h2 { font-family: var(--display); font-weight: 700; margin: 0; }
   flex: none; width: 28px; height: 28px; border-radius: 50%; border: 5px solid; outline: 3px solid transparent; outline-offset: 2px;
 }
 .swatch[aria-pressed="true"] .swatch-dot { outline-color: currentColor; }
-.nav .themes { color: var(--on-mask); }
+.nav .themes { color: var(--on-mask); flex-flow: row wrap; gap: 6px 14px; }
+.nav .swatches { flex: 1 1 100%; }
 
 .main {
   flex: 1 1 560px; min-width: 0; padding: 34px 40px 44px; display: flex; flex-direction: column; gap: 30px;

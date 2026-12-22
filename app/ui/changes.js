@@ -110,6 +110,7 @@ function renderChanges() {
       ${page ? `<p class="changes-key"><span class="key-gone">${esc(text.gone || "Removed")}</span>
         <span class="key-new">${esc(text.new || "Added")}</span><span class="key-same">The same</span></p>` : ""}
       <button type="button" class="pill" data-ch="close">Close</button></div>${body}`;
+  translate(changesBox);
   changesBox.querySelector("[data-ch='close']").focus({ preventScroll: true });
 }
 

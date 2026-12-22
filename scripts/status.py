@@ -846,7 +846,8 @@ def _note(area, rows):
         if len(refs) == 1 and len(rows) == 1:
             return f"{refs[0]} is missing one"
         lacking = f"missing for {len(refs)} parts" if len(refs) > len(missing) else f"{len(refs)} missing"
-        return lacking + (f", {n - len(missing)} broken" if n > len(missing) else "")
+        broken = f"{n - len(missing)} broken" if n > len(missing) else ""
+        return ", ".join(x for x in (lacking if missing else "", broken) if x)
     if area == "sync":
         return f"{n} {plural(n, 'difference')} with the schematic"
     errors = sum(1 for r in rows if r["blocking"])
