@@ -285,8 +285,7 @@ def base_boms(k, project_dir, name, reports, labels, listed, ref, fetch=False, g
     could not be checked out (a warning, not an error), else its number of parts.
     """
     git = git or _git
-    if os.path.exists(BASE_DIR):
-        git("worktree", "remove", "--force", BASE_DIR)
+    drop_base(git)  # one left behind by a run that was stopped
     if fetch:
         ok = git("fetch", "--no-tags", "--depth=1", "origin", ref) == 0
         ref = "FETCH_HEAD"
@@ -318,7 +317,17 @@ def base_boms(k, project_dir, name, reports, labels, listed, ref, fetch=False, g
             v["base_bom"] = vbase
         return parts
     finally:
-        git("worktree", "remove", "--force", BASE_DIR)
+        drop_base(git)
+
+
+def drop_base(git):
+    """Remove the checkout of the base, also one git no longer knows about (a run stopped
+    half way, or the repository's folder moved): it would block every later comparison."""
+    if not os.path.exists(BASE_DIR):
+        return
+    if git("worktree", "remove", "--force", BASE_DIR) != 0 or os.path.exists(BASE_DIR):
+        shutil.rmtree(BASE_DIR, ignore_errors=True)
+        git("worktree", "prune")
 
 
 # --- fab package ----------------------------------------------------------------------------
@@ -743,8 +752,10 @@ def portal(project_dir, name, out, site=None, build=None, light=False, activity=
 
 
 def _git(*args):
+    # no LFS downloads (3D models) for the checkout of the base: only its schematic is read
+    env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1")
     try:
-        return subprocess.run(["git", *args]).returncode
+        return subprocess.run(["git", *args], env=env).returncode
     except OSError as e:
         print(f"::warning::Could not run git: {e}", file=sys.stderr)
         return 127
@@ -819,6 +830,7 @@ def cmd_run(args):
     if base.lower() == "none":
         base = ""
     k = make_kicad(args)
+    design = plain.design_id(folder)
     reports = f"{args.out}/reports"
     lines = []
 
@@ -887,8 +899,10 @@ def cmd_run(args):
     write_json(f"{args.out}/run.json", {"name": name, "summary": lines, "report": f"{reports}/report.md",
                                         "page": f"{os.path.basename(site)}/" if site else None})
     # the desktop app's "Prepare the order": cost, stock, package and links, in plain data
-    write_json(f"{args.out}/{ORDER_FILE}", plain.order(args.out, made, round(time.monotonic() - started, 1),
-                                                       datetime.datetime.now().astimezone().isoformat(timespec="seconds")))
+    order = plain.order(args.out, made, round(time.monotonic() - started, 1),
+                        datetime.datetime.now().astimezone().isoformat(timespec="seconds"))
+    order["design"] = design  # what it was made from: the app says when the board changed since
+    write_json(f"{args.out}/{ORDER_FILE}", order)
     return 0
 
 
@@ -944,9 +958,40 @@ def saved_bom(k, folder, name, reports, labels, out):
     return True
 
 
-def versions(name, reports):
+def conflicts(name):
+    """Files changed on both sides by an update not finished: [{"path", "what"}]. With -z:
+    git would write "Alimentaci\\303\\263n" for a name with an accent."""
+    return [{"path": p, "what": plain.file_kind(p, name)}
+            for p in _git_out("diff", "--name-only", "--diff-filter=U", "-z").split("\0") if p]
+
+
+def board_paths(folder):
+    """What Save version looks at, as paths from the top of the repository: the project's
+    folder ("" = all of it) and the libraries its tables name outside it (a shared lib/).
+    A repository often has more than the board (firmware, documents)."""
+    prefix = _git_out("-C", folder, "rev-parse", "--show-prefix")
+    paths = {prefix}
+    for table in ("sym-lib-table", "fp-lib-table"):
+        try:
+            with open(os.path.join(folder, table), encoding="utf-8", errors="replace") as f:
+                uris = re.findall(r"\$\{KIPRJMOD\}/([^\")]+)", f.read())
+        except OSError:
+            continue
+        for uri in uris:
+            path = os.path.normpath(os.path.join(prefix, uri)).replace(os.sep, "/")
+            if path != "." and path.split("/")[0] != "..":  # else the whole repository, or out of it
+                paths.add(path)
+    return sorted(paths)
+
+
+def of_the_board(path, paths):
+    return any(p == "" or path == p or path.startswith(p.rstrip("/") + "/") for p in paths)
+
+
+def versions(name, reports, folder="."):
     """What the app's Save version needs: git there, a repository, the last saved version
-    and what changed since (files in plain words, parts)."""
+    and what changed since (files in plain words, parts). Only the board's files: "others"
+    counts the rest of the repository's, which the app neither saves nor waits for."""
     info = {"git": bool(shutil.which("git")), "repo": False}
     if not info["git"] or not _git_out("rev-parse", "--git-dir"):
         return info
@@ -956,12 +1001,14 @@ def versions(name, reports):
     info["head_message"] = _git_out("log", "-1", "--format=%s") if head else ""
     info["head_date"] = _git_out("log", "-1", "--format=%cI") if head else ""
     try:
-        r = subprocess.run(["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        r = subprocess.run(["git", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"],
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
         porcelain = r.stdout if r.returncode == 0 else ""
     except OSError:
         porcelain = ""
-    info["changed"] = plain.changed_files(porcelain, name)
+    changed, paths = plain.changed_files(porcelain, name), board_paths(folder)
+    info["changed"] = [f for f in changed if of_the_board(f["path"], paths)]
+    info["others"] = len(changed) - len(info["changed"])
     # branches and GitHub, for Start a change, Send for review, Update and Accept change
     branch = _git_out("rev-parse", "--abbrev-ref", "HEAD") if head else ""
     info["branch"] = "" if branch == "HEAD" else branch
@@ -979,8 +1026,7 @@ def versions(name, reports):
             info["behind"], info["ahead"] = int(counts[0]), int(counts[1])
     elif head and info["branch"] and info["branch"] != info["default"]:
         info["ahead"] = len(_git_out("rev-list", f"{info['default']}..HEAD").split())
-    info["conflicts"] = [{"path": p, "what": plain.file_kind(p, name)}
-                         for p in _git_out("diff", "--name-only", "--diff-filter=U").splitlines() if p]
+    info["conflicts"] = conflicts(name)
     saved = plain.load_bom(f"{reports}/bom-parts-saved.csv") if head else None
     current = plain.load_bom(f"{reports}/bom-parts.csv")
     if saved is not None and current is not None:
@@ -996,7 +1042,7 @@ def cmd_status(args):
     started = time.monotonic()
     out_file = f"{args.out}/{STATUS_FILE}"
     os.makedirs(args.out, exist_ok=True)
-    name = ""
+    folder, name = args.project_dir.strip() or ".", ""
     try:
         folder, name, has_pcb, note = detect.detect(args.project_dir.strip(), ".", [args.out])
         if note:
@@ -1006,8 +1052,17 @@ def cmd_status(args):
         base = default_base() if args.base is None else args.base.strip()
         if base.lower() == "none":
             base = ""
-        k = make_kicad(args)
         reports = f"{args.out}/{QUICK_DIR}"
+        if conflicts(name):  # KiCad can't open them until one side of each is kept
+            result = plain.failed(name, "Keep one side of each file to go on.", folder,
+                                  "Some files were changed on both sides.", "conflict")
+            result["versions"] = dict(versions(name, reports, folder), bom=None)  # the BOMs there are of another check
+            _stamp(result, started)
+            write_json(out_file, result)
+            print(f"\n{name}: {result['headline']}")
+            return 0
+        k = make_kicad(args)
+        design = plain.design_id(folder)  # before the checks: a save meanwhile is another design
         clean(reports)
         erc_drc(k, folder, name, has_pcb, reports)
         fab = None
@@ -1028,9 +1083,12 @@ def cmd_status(args):
                              found, plain.load_json(f"{args.out}/{LINK_CACHE}"), fab,
                              args.datasheet_optional_refs, args.check_capacitor_voltage.strip().lower() == "true")
         result["kicad"] = k.where
-        result["versions"] = versions(name, reports)
-    except (StepError, detect.DetectError, kicad.KiCadNotFound) as e:
-        result = plain.failed(name, str(e))
+        result["design"] = design
+        result["versions"] = versions(name, reports, folder)
+    except Exception as e:  # whatever went wrong, the app must not go on showing the last result
+        known = isinstance(e, (StepError, detect.DetectError, kicad.KiCadNotFound))
+        result = plain.failed(name, str(e) if known else f"{type(e).__name__}: {e}")
+        result["versions"] = dict(versions(name, f"{args.out}/{QUICK_DIR}", folder), bom=None)  # saving still works
         _stamp(result, started)
         write_json(out_file, result)
         raise

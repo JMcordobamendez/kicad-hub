@@ -29,6 +29,8 @@ let saving = null; // the Save version dialog: {message, name, email, who, error
 let naming = null; // the Start a change dialog: {name, error}
 let versionsNote = null; // {ok, message}: the answer of the last version action
 let versionsBusy = false;
+let sidesChosen = null; // the check (checked_at) whose conflicts were just settled: don't ask again
+let chooseNote = ""; // why the folder just picked can't be opened
 let view = "status"; // the section shown: "status" or "parts"
 
 function esc(text) {
@@ -71,6 +73,21 @@ function clock(iso) {
   return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
 
+/** "18:52" today, "27 Nov, 18:52" any other day. */
+function moment(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return "";
+  const day = d.toDateString() === new Date().toDateString() ? "" : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }) + ", ";
+  return day + clock(iso);
+}
+
+/** The board or the schematic changed after the order was prepared: its price and its fab
+    package are of another design. */
+function orderIsOld() {
+  const o = state.order, s = state.status;
+  return !!(o && s && o.design && s.design && o.design !== s.design);
+}
+
 function whenLine(status, side) {
   if (state.checking) return status && status.state === "done" ? "Checking again…" : "Checking your project…";
   if (!status) return "";
@@ -82,7 +99,7 @@ function whenLine(status, side) {
 }
 
 function headline(status) {
-  if (state.problem) return "kicad-hub can't run its checks.";
+  if (state.problem) return "Something went wrong.";
   if (!status) return state.checking ? "Checking your project…" : "Not checked yet.";
   return status.headline;
 }
@@ -98,8 +115,10 @@ function rowsCard(status) {
   const canShow = state.features && state.features.show_in_kicad;
   const anyError = items.some((i) => i.blocking);
   let body;
-  if (state.problem || (status && status.state === "failed")) {
-    body = `<p class="foot-note">${esc(state.problem ? "The app could not start the engine:" : "What went wrong:")}</p>
+  if (!state.problem && status && status.state === "conflict") {
+    body = `<p class="empty">${state.checking ? "Checking with the files you kept…" : esc(status.detail)}</p>`;
+  } else if (state.problem || (status && status.state === "failed")) {
+    body = `<p class="foot-note">What went wrong:</p>
       <pre class="problem">${esc(state.problem || status.detail || "")}</pre>
       <p class="foot-note">All the engine's messages are in .kicad-hub/app.log, in the project's folder.</p>`;
   } else if (!status) {
@@ -147,6 +166,9 @@ function words(n) {
   return ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"][n] || String(n);
 }
 
+/** Why the order could not start, or why it stopped. */
+const orderTrouble = () => orderNote || (!state.ordering && state.order_problem) || "";
+
 function orderCard() {
   const o = state.order;
   const busy = !!state.ordering;
@@ -174,7 +196,7 @@ function orderCard() {
   }
   if (o && o.package && !busy) {
     const warns = o.package.warnings || [];
-    body += `<div class="package"><span><strong>Fab package ready.</strong> <span class="mono">${esc(o.package.name)}</span></span>
+    body += `<div class="package"><span><strong>${orderIsOld() ? "Earlier fab package." : "Fab package ready."}</strong> <span class="mono">${esc(o.package.name)}</span></span>
       <button type="button" class="pill tag-pill" data-act="package">Show the fab package</button>
       ${warns.length ? `<div class="check-first"><strong>Check before ordering:</strong>
         <ul>${warns.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>` : ""}</div>`;
@@ -186,14 +208,19 @@ function orderCard() {
     if (d.not_checked) bits.push(`${d.not_checked} ${d.not_checked === 1 ? "link" : "links"} could not be checked (slow or blocking sites; not counted as problems)`);
     if (bits.length) body += `<p class="tag-note">${esc(bits.join(". "))}.</p>`;
   }
-  const when = o && o.checked_at && !busy ? `Prepared at ${clock(o.checked_at)}, in ${Math.max(1, Math.round((o.seconds || 0) / 60))} min.` : "";
+  const old = !busy && orderIsOld();
+  if (old) {
+    body = `<p class="order-old" role="status"><strong>The board has changed since this was prepared.</strong>
+      Prepare it again before you order: these prices and this fab package are of the earlier design.</p>` + body;
+  }
+  const when = o && o.checked_at && !busy ? `Prepared ${moment(o.checked_at)}, in ${Math.max(1, Math.round((o.seconds || 0) / 60))} min.` : "";
   const button = busy
     ? `<button type="button" class="pill primary" disabled>Preparing…</button><p class="tag-note working" role="status">${esc(stepText(state.ordering))}</p>`
     : `<button type="button" class="pill primary" data-act="order" ${state.checking ? "disabled" : ""}>${o ? "Prepare again" : "Prepare the order"}</button>
        <p class="tag-note">${esc(when || "About three minutes: it opens the datasheet links, gets prices and stock, and makes the Gerbers and the shopping list.")}</p>`;
   return `<section class="order-card" aria-labelledby="cost"><h2 id="cost">What it costs to build</h2>
     ${!o && !busy ? `<p class="tag-note">Prices, stock and the fab package are not ready yet.</p>` : ""}
-    ${body}${orderNote ? `<p class="tag-note said bad">${esc(orderNote)}</p>` : ""}${button}</section>`;
+    ${body}${orderTrouble() ? `<p class="tag-note said bad">${esc(orderTrouble())}</p>` : ""}${button}</section>`;
 }
 
 function sideOrder() {
@@ -202,13 +229,13 @@ function sideOrder() {
   const cost = o && o.cost && o.cost.batches.length ? o.cost : null;
   const line = busy ? stepText(state.ordering)
     : cost ? `${cost.batches[0].boards === 1 ? "One board" : `Each of ${cost.batches[0].boards}`}: ${money(cost, cost.batches[0].each)}`
-      + (o.short && o.short.length ? ` · ${o.short.length} short on stock` : "") + (o.package ? " · fab package ready" : "")
+      + (o.short && o.short.length ? ` · ${o.short.length} short on stock` : "") + (orderIsOld() ? " · board changed since: prepare again" : o.package ? " · fab package ready" : "")
     : "";
   return `<div class="side-order side-only">
     <button type="button" class="pill primary" data-act="order" ${busy || state.checking ? "disabled" : ""}>
       ${busy ? "Preparing…" : o ? "Prepare again" : "Prepare the order"}</button>
     ${line ? `<span class="side-order-line" role="status">${esc(line)}</span>` : ""}
-    ${orderNote ? `<span class="said bad">${esc(orderNote)}</span>` : ""}</div>`;
+    ${orderTrouble() ? `<span class="said bad">${esc(orderTrouble())}</span>` : ""}</div>`;
 }
 
 // --- versions ---------------------------------------------------------------------------------
@@ -229,7 +256,7 @@ function versionsStrip() {
     text = "This folder doesn't keep versions yet. Keep one each time the board is worth going back to.";
     button = `<button type="button" class="pill" data-act="keep">Start keeping versions</button>`;
   } else if (!(v.changed || []).length) {
-    text = v.head ? `Everything is saved as a version (${v.head}: ${v.head_message}).` : "Nothing to save yet.";
+    text = v.head ? `${v.others ? "The board" : "Everything"} is saved as a version (${v.head}: ${v.head_message}).` : "Nothing to save yet.";
   } else {
     const n = v.changed.length;
     text = v.head ? `You have changed ${words(n)} ${n === 1 ? "file" : "files"} since the last saved version (${v.head}).`
@@ -239,10 +266,12 @@ function versionsStrip() {
       ${n > 8 ? `<span class="file-chip">+${n - 8}</span>` : ""}</div>`;
     button = `<button type="button" class="pill" data-act="save">Save version</button>`;
   }
+  const others = v.others ? `${plural(v.others, "file")} outside the board changed too (firmware, documents…): not saved from here.` : "";
   const where = v.repo && v.head ? whereLine(v) : "";
   return `<section class="versions full-only" aria-label="Versions"><div class="versions-text">
     ${where ? `<span class="where">${esc(where)}</span>` : ""}
     <span class="versions-line">${esc(text)}</span>${chips}
+    ${others ? `<span class="muted others">${esc(others)}</span>` : ""}
     ${versionsNote ? `<span class="said ${versionsNote.ok ? "good" : "bad"}" role="status">${esc(versionsNote.message)}</span>` : ""}
     </div><div class="versions-buttons">${button}${reviewButtons(v)}</div></section>`;
 }
@@ -287,7 +316,7 @@ function changeDialog() {
 function conflictDialog() {
   const v = versionsInfo();
   const files = (v && v.conflicts) || [];
-  if (!files.length) return "";
+  if (!files.length || sidesChosen === state.status.checked_at) return "";
   return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="conflict-title"><div class="modal-card">
     <h2 id="conflict-title">Changed on both sides</h2>
     <p class="muted">These files were changed by you and by someone else. KiCad files can't be combined, so keep one
@@ -409,7 +438,14 @@ async function loadBoard() {
   const key = (state.status && state.status.checked_at) || null;
   if (boardFor === key) return;
   boardFor = key;
+  const line = () => (board && partsPinned !== null && board.bom[partsPinned] ? JSON.stringify(board.bom[partsPinned].refs) : "");
+  const pinned = line();
   try { board = await core.invoke("get_board"); } catch (e) { board = null; }
+  if (pinned && line() !== pinned) { // the list moved: follow the line pinned, or let it go
+    const i = board ? board.bom.findIndex((g) => JSON.stringify(g.refs) === pinned) : -1;
+    partsPinned = i < 0 ? null : i;
+  }
+  partsHover = null;
   placed = loadPlaced();
   render();
 }
@@ -418,6 +454,9 @@ function sideCount(side) {
   const fitted = new Set((board.bom || []).filter((g) => !g.dnp).flatMap((g) => g.refs));
   return board.footprints.filter((f) => f.side === side && fitted.has(f.ref)).length;
 }
+
+/** "C_0805_2012Metric_Pad1.18x1.45mm_HandSolder" -> "C_0805": what one says of a footprint. */
+const shortFootprint = (name) => String(name || "").replace(/_\d+Metric.*$/, "");
 
 function partsMain() {
   if (core) loadBoard();
@@ -441,7 +480,7 @@ function partsMain() {
   const row = (g, i) => `<tr class="g-row${g.dnp ? " dnp" : ""}${placed.has(groupKey(g)) ? " placed" : ""}" data-g="${i}">
       <td>${g.dnp ? "" : `<input type="checkbox" data-place="${i}" aria-label="${esc(g.refs.join(", "))} placed" ${placed.has(groupKey(g)) ? "checked" : ""}>`}</td>
       <td class="refs">${esc(g.refs.join(" "))}</td>
-      <td class="val">${esc(g.value)}${g.footprint ? `<span class="fpname">${esc(g.footprint)}</span>` : ""}</td>
+      <td class="val">${esc(g.value)}${g.footprint ? `<span class="fpname" title="${esc(g.footprint)}">${esc(shortFootprint(g.footprint))}</span>` : ""}</td>
       <td class="qty">${g.qty}</td>
       <td><button type="button" class="pill soft show-parts" data-g="${i}" aria-label="Show ${esc(g.refs.join(", "))} in KiCad">KiCad</button></td></tr>`;
   const lines = groups.map((g, i) => [g, i]);
@@ -505,7 +544,12 @@ function applyParts() {
     .map((f) => {
       const cx = (f.bbox[0] + f.bbox[2]) / 2, cy = (f.bbox[1] + f.bbox[3]) / 2;
       const x = partsSide === "B" ? x0 + x1 - cx : cx;
-      return `<text x="${x}" y="${cy}" font-size="${size}">${esc(f.ref)}</text>`;
+      // a ring to find it on a big board, and its name over it, not on it (under it at the top edge)
+      const ring = Math.max(Math.hypot(f.bbox[2] - f.bbox[0], f.bbox[3] - f.bbox[1]) / 2, size * 0.6) + size * 0.25;
+      const above = cy - ring - size * 0.6;
+      const y = above - size / 2 > board.bbox[1] - size ? above : cy + ring + size * 0.6;
+      return `<circle class="ring" cx="${x}" cy="${cy}" r="${ring}" stroke-width="${size * 0.14}"/>` +
+        `<text x="${x}" y="${y}" font-size="${size}">${esc(f.ref)}</text>`;
     }).join("");
   const filter = partsFilter.trim().toLowerCase();
   document.querySelectorAll(".g-row").forEach((el) => {
@@ -574,7 +618,7 @@ function welcome() {
     <p>Choose the folder with your project's .kicad_pro file. Each time you save in KiCad, it gets checked
       again, and this window says in plain words what is left before you can order the board.</p>
     <button type="button" class="pill primary" data-act="choose">Choose project folder</button>
-    ${state.problem ? `<pre class="problem">${esc(state.problem)}</pre>` : ""}
+    ${state.problem || chooseNote ? `<p class="choose-note" role="alert">${esc(chooseNote || state.problem)}</p>` : ""}
     ${themePicker("welcome")}
   </div></div>`;
 }
@@ -592,6 +636,7 @@ function project() {
       ${navSave()}
       <button type="button" class="pill on-mask" data-act="side">Beside KiCad</button>
       <button type="button" class="pill on-mask" data-act="choose">Another project</button>
+      ${chooseNote ? `<p class="choose-note" role="alert">${esc(chooseNote)}</p>` : ""}
     </div>
   </nav>
   <main class="main">
@@ -658,6 +703,21 @@ function render() {
 
 // --- actions --------------------------------------------------------------------------------
 
+async function chooseProject() {
+  chooseNote = "";
+  try {
+    const before = state.project && state.project.dir;
+    state = await core.invoke("choose_project", {});
+    if (state.project && state.project.dir !== before) { // nothing said about the other project stays
+      notice = null; orderNote = ""; versionsNote = null; partsNote = null; partsPinned = null; partsHover = null; partsFilter = "";
+      board = null; boardFor = undefined;
+    }
+  } catch (e) {
+    chooseNote = String(e && e.message ? e.message : e);
+  }
+  render();
+}
+
 async function act(name, args) {
   try {
     const next = await core.invoke(name, args || {});
@@ -675,7 +735,7 @@ document.addEventListener("click", (ev) => {
     state = Object.assign({}, state, { theme: el.dataset.theme }); // at once, before the core answers
     render();
     act("set_theme", { theme: el.dataset.theme });
-  } else if (el.dataset.act === "choose") act("choose_project");
+  } else if (el.dataset.act === "choose") chooseProject();
   else if (el.dataset.act === "check") act("check_now");
   else if (el.dataset.view) { view = el.dataset.view; partsHover = null; render(); window.scrollTo(0, 0); }
   else if (el.dataset.side) { partsSide = el.dataset.side; render(); }
@@ -707,7 +767,10 @@ document.addEventListener("click", (ev) => {
   else if (el.dataset.act === "conflict-go" || el.dataset.act === "conflict-abort") {
     const keep = {};
     document.querySelectorAll(".conflicts input:checked").forEach((r) => { keep[r.dataset.path] = r.value; });
-    versionAct("keep_sides", { keep, abort: el.dataset.act === "conflict-abort" });
+    const asked = state.status.checked_at;
+    versionAct("keep_sides", { keep, abort: el.dataset.act === "conflict-abort" }).then(() => {
+      if (versionsNote && versionsNote.ok) { sidesChosen = asked; render(); } // until the check catches up
+    });
   }
   else if (el.dataset.act === "package") orderAct("open_package");
   else if (el.dataset.act === "side") act("set_mode", { mode: "side" });

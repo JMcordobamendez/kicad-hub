@@ -199,7 +199,8 @@ def noun(info, capital=False):
         "text": f"a text of {ref}" if ref else "a text",
         "silk": f"the silkscreen of {ref}" if ref else "the silkscreen",
         "courtyard": f"the courtyard of {ref}" if ref else "a courtyard",
-        "drawing": f"a drawing of {ref}" if ref else "a drawing",
+        "drawing": (f"a drawing of {ref}" if ref else
+                    "a line printed on the board" if str(info.get("layer", "")).endswith("SilkS") else "a drawing"),
         "edge": "the board edge",
         "track": f"a {on}track",
         "via": f"a {on}via",
@@ -244,14 +245,16 @@ def two(items):
     return a, b
 
 
-def _silk_pair(a, b):
+def _silk_pair(a, b, m=None):
+    """Two prints on top of each other, or (when KiCad gives a gap) only too close."""
+    gap = m is not None and m[1] > 0.1 * m[0]  # 0.002 mm of the 0.15 needed is as good as touching
     if b is not None and a.get("kind") == "name" and b.get("kind") == "name":
-        return f"The names of {a.get('ref')} and {b.get('ref')} are stuck together"
+        return f"The names of {a.get('ref')} and {b.get('ref')} are {'too close' if gap else 'stuck together'}"
     if b is None:
-        return f"{noun(a, True)} overlaps another print"
+        return f"{noun(a, True)} {'is too close to' if gap else 'overlaps'} another print"
     if b.get("kind") in ("silk",) and a.get("kind") != "silk":
         a, b = b, a
-    return f"{noun(a, True)} sits on top of {noun(b)}"
+    return f"{noun(a, True)} {'is too close to' if gap else 'sits on top of'} {noun(b)}"
 
 
 def _not_edge(items):
@@ -317,8 +320,8 @@ DRC = {
                                       "Check the lines on Edge.Cuts: every corner must meet."),
     "item_on_disabled_layer": lambda it, m: (f"{noun(it[0], True)} is on a layer the board does not use", ""),
     "items_not_allowed": lambda it, m: (f"{noun(it[0], True)} is in an area where it is not allowed", ""),
-    "silk_overlap": lambda it, m: (_silk_pair(*two(it)), apart(m)),
-    "silk_clearance": lambda it, m: (_silk_pair(*two(it)), apart(m)),
+    "silk_overlap": lambda it, m: (_silk_pair(*two(it), m), apart(m)),
+    "silk_clearance": lambda it, m: (_silk_pair(*two(it), m), apart(m)),
     "silk_over_copper": lambda it, m: (f"{noun(it[0], True)} is printed over copper",
                                        "The fab cuts away the print where it lands on a pad."),
     "silk_over_via": lambda it, m: (f"{noun(it[0], True)} is printed over a via", ""),
@@ -821,12 +824,30 @@ def _note(area, rows):
     return f"{n} to tidy"
 
 
-def failed(name, message, project_dir=""):
-    """The status when the check could not run at all."""
-    return {"version": VERSION, "state": "failed", "project": name, "project_dir": project_dir,
-            "headline": "The check could not run.", "detail": message, "errors": 0, "to_tidy": 0,
+def failed(name, message, project_dir="", headline="The check could not run.", state="failed"):
+    """The status when the check could not run at all (or has to wait: state "conflict")."""
+    return {"version": VERSION, "state": state, "project": name, "project_dir": project_dir,
+            "headline": headline, "detail": message, "errors": 0, "to_tidy": 0,
             "indicators": [{"id": a, "label": LABELS[a], "state": "off", "count": 0, "note": "not checked"}
                            for a in AREAS], "items": []}
+
+
+def design_id(folder):
+    """A fingerprint of the design's files (board, schematic sheets, rules): the same in the
+    status and in the order when nothing changed between them."""
+    h = hashlib.sha1()
+    for base, dirs, files in os.walk(folder):
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not d.endswith("-backups"))
+        for name in sorted(files):
+            if name.endswith((".kicad_pcb", ".kicad_sch", ".kicad_dru")):
+                path = os.path.join(base, name)
+                h.update(os.path.relpath(path, folder).replace(os.sep, "/").encode() + b"\0")
+                try:
+                    with open(path, "rb") as f:
+                        h.update(hashlib.sha1(f.read()).digest())
+                except OSError:
+                    pass
+    return h.hexdigest()[:16]
 
 
 # --- the order (after `run`: datasheet links, prices, the fab package) ---------------------------
@@ -922,7 +943,7 @@ def file_kind(path, name=""):
     return kind
 
 
-NEVER_SAVED = re.compile(r"(^|/)(\.history/|[^/]*-backups/|_autosave-|~?[^/]*\.lck$|fp-info-cache$|\.kicad-hub/)")
+NEVER_SAVED = re.compile(r"(^|/)(\.history/|[^/]*-backups/|_autosave-|~?[^/]*\.lck$|fp-info-cache$|\.kicad-hub(-base)?/)")
 
 
 def changed_files(porcelain_z, name=""):

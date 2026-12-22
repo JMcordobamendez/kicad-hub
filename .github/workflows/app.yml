@@ -6,7 +6,7 @@ name: App
 
 on:
   pull_request:
-    paths: ["app/**", "plugin/**", ".github/workflows/app.yml"]
+    paths: ["app/**", "plugin/**", "scripts/**", "tests/**", ".github/workflows/app.yml"]
   workflow_dispatch:
     inputs:
       version:
@@ -52,6 +52,16 @@ jobs:
           answer=$(echo '{"ids": ["x"]}' | "$py" app/python/show_in_kicad.py || true)
           echo "$answer"
           echo "$answer" | grep -q "KiCad doesn't answer"
+
+      # The app is for Windows and nothing else here runs on it: git, paths and processes
+      # behave differently there
+      - name: The engine's and the plugin's tests, with the bundled Python
+        env:
+          PYTHONUTF8: "1"
+        run: app/src-tauri/python/python.exe -m unittest discover -s tests
+
+      - name: The core's tests
+        run: cargo test --release --manifest-path app/src-tauri/Cargo.toml
 
       - name: Build the installer
         env:

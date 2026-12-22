@@ -646,7 +646,7 @@ merged only when the owner says; the owner's Windows PC session tries each build
       on Linux). The plugin's button opens the app on the board's project when the app is
       installed, else does what it did. Not signed: Windows SmartScreen warns on first run
 
-- [ ] **6 · Parts: where each part goes** (in review, 2026-12-20; owner: "una BOM
+- [x] **6 · Parts: where each part goes** (#76, 2026-12-20; owner: "una BOM
       inteligente donde vea cada componente dónde va en la PCB"). A Parts section in the
       app, like an interactive BOM but local and without KiCad: the board drawn from the
       `.kicad_pcb` (`scripts/board_view.py`, plain Python: the Edge.Cuts outline joined into
@@ -659,6 +659,35 @@ merged only when the owner says; the owner's Windows PC session tries each build
       on that computer), with "Placed 12 of 48"; *KiCad* on each line selects those parts
       in KiCad. The drawing is made on every quick check (`.kicad-hub/quick/board-view.json`,
       64 KB for the example's 71 footprints and 428 pads). Tried in the app on the example
+
+- [x] **Review of the app after v1.6.0** (#77, for v1.7.0, 2026-12-22; owner: "revisa lo hecho
+      hasta ahora"), with the engine run on the owner's real board (108 footprints) and
+      each failure reproduced before fixing it:
+      - a file changed on both sides left the user stuck: KiCad can't open a board with
+        git's conflict marks, the check failed and the "Keep mine / Keep theirs" dialog
+        never showed. `status` now says `"state": "conflict"` without calling KiCad;
+      - an unexpected error in the engine left the previous result on screen as if it were
+        today's; now it is a failed check, and Save version still works after one;
+      - an order prepared before a change of the board still said "Fab package ready":
+        status and order carry a fingerprint of the design (`design`), and the card says
+        "The board has changed since this was prepared";
+      - on Windows (by reading, tests now run there in CI): *Show the fab package* passed
+        explorer a path it doesn't take, and the strip's bottom went under the taskbar;
+      - picking the repository's folder finds the only board below it; a project at the top
+        of a repository with others is the one checked; git's advice lines are not shown as
+        the error ("press Update, then send again" instead); a wrong folder no longer looks
+        like a failure of the open project; no downloads of 3D models (LFS) to read main's
+        BOM; a checkout left by a stopped run no longer blocks the comparison;
+      - found by the tests on Windows on their first run: the bundled Python could not run
+        `sourcing.py` since #75 (never released: no prices), and the plugin took the
+        wrong project folder when Windows gives its short path; network folders too;
+      - "sits on top of" only when prints touch, "is too close to" when there is a gap;
+        Parts: a ring around each part pointed at, and short footprint names.
+      - on a PC where git had no name set, *Start keeping versions* asked for it and then
+        said "already keeps versions" for ever; why an order stopped was gone in seconds.
+      Decision (owner, 2026-12-22): Save version, Send for review and Update only look at the
+      board's files: its folder, and the libraries its tables name outside it. The rest of the
+      repository (firmware, documents) is counted in one line, never saved nor waited for
 
 ### D — Versions and review without the terminal (medium to large, after B and C)
 Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per PR.

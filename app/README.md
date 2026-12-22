@@ -18,7 +18,9 @@ board; click a part to find its line; tick lines as placed when assembling by ha
 **Save version** keeps a version of the project (a git commit) with a sentence of what
 changed: the window lists the files changed since the last version, in plain words, and
 the parts added, removed or changed. A folder that is not a git repository yet gets
-*Start keeping versions*. Needs Git (Git for Windows).
+*Start keeping versions*. Needs Git (Git for Windows). Only the board's files count:
+its folder, and the libraries its tables name outside it; the rest of the repository
+(firmware, documents) is never saved from here.
 
 **Start a change, Send for review, Update, Accept change** work with GitHub without a
 terminal: a change is a branch; Send for review pushes it and opens GitHub's page to
