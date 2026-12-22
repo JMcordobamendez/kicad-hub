@@ -37,8 +37,12 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import sys
 from concurrent.futures import ThreadPoolExecutor
 
+# supplier_status is beside this script, a folder that an embedded Python (the desktop app's
+# on Windows) leaves out of the import path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from supplier_status import Lookups, RateLimited
 
 ap = argparse.ArgumentParser()

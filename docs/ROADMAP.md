@@ -678,6 +678,9 @@ merged only when the owner says; the owner's Windows PC session tries each build
         the error ("press Update, then send again" instead); a wrong folder no longer looks
         like a failure of the open project; no downloads of 3D models (LFS) to read main's
         BOM; a checkout left by a stopped run no longer blocks the comparison;
+      - found by the tests on Windows on their first run: the bundled Python could not run
+        `sourcing.py` since #75 (never released: no prices), and the plugin took the
+        wrong project folder when Windows gives its short path; network folders too;
       - "sits on top of" only when prints touch, "is too close to" when there is a gap;
         Parts: a ring around each part pointed at, and short footprint names.
       Left to decide: Save version, Send for review and Update look at the whole repository,

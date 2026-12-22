@@ -249,7 +249,8 @@ def main(kicad=None, browser=webbrowser.open, app=None, launch=open_app):
         kicad_cli = ""
     engine = find_engine()
     work = work_folder(project_dir)
-    project_rel = os.path.relpath(project_dir, work).replace(os.sep, "/")
+    # real paths: git answers with the long one where Windows may give a short one (RUNNER~1)
+    project_rel = os.path.relpath(os.path.realpath(project_dir), os.path.realpath(work)).replace(os.sep, "/")
     out = os.path.join(work, OUT)
     portal_dir = os.path.join(out, "portal")
     os.makedirs(portal_dir, exist_ok=True)

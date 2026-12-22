@@ -226,6 +226,9 @@ fn resolve(dir: &Path) -> Result<Project, String> {
 /// A path as people read it (no \\?\ prefix from canonicalize on Windows).
 fn plain(p: &Path) -> String {
     let s = p.to_string_lossy().to_string();
+    if let Some(share) = s.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{share}"); // a folder on the network
+    }
     s.strip_prefix(r"\\?\").map(str::to_string).unwrap_or(s)
 }
 
@@ -1182,6 +1185,13 @@ mod tests {
         let p = resolve(&root).unwrap();
         assert_eq!((p.name.as_str(), p.rel.as_str()), ("top", "."));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn paths_as_people_read_them() {
+        assert_eq!(plain(Path::new(r"\\?\C:\boards\riego")), r"C:\boards\riego");
+        assert_eq!(plain(Path::new(r"\\?\UNC\nas\boards\riego")), r"\\nas\boards\riego");
+        assert_eq!(plain(Path::new("/boards/riego")), "/boards/riego");
     }
 
     #[test]

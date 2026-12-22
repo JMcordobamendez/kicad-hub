@@ -229,6 +229,16 @@ class MainTest(unittest.TestCase):
         with open(os.path.join(out, "plugin.log"), encoding="utf-8") as f:
             self.assertIn("== Portal", f.read())
 
+    @unittest.skipIf(os.name == "nt", "links need a permission on Windows; its short paths are the same case")
+    def test_the_project_opened_through_another_path(self):
+        link = os.path.join(self.tmp.name, "a", "b", "link")
+        os.makedirs(os.path.dirname(link))
+        os.symlink(self.repo, link)
+        project = os.path.join(link, "hardware", "board")
+        self.assertEqual(action.main(FakeKiCad(project), browser=self.opened.append, app=""), 0)
+        with open(os.path.join(self.repo, ".kicad-hub", "args.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["args"][2], "hardware/board")
+
     def test_opens_the_desktop_app_when_installed(self):
         launched = []
         code = action.main(FakeKiCad(self.project), browser=self.opened.append, app="/opt/kicad-hub",

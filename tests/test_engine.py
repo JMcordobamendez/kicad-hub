@@ -4,6 +4,7 @@ import glob
 import io
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -1092,7 +1093,14 @@ class EmbeddedPythonTest(unittest.TestCase):
             self.skipTest("-P needs Python 3.11")
         import subprocess
         with tempfile.TemporaryDirectory() as elsewhere:
-            for script, args in (("kicad_hub.py", ["status", "--help"]), ("report.py", ["--help"])):
+            # every script the engine starts, whether or not it imports another one today
+            engine = open(os.path.join(SCRIPTS, "kicad_hub.py"), encoding="utf-8").read()
+            started = sorted(set(re.findall(r'"([a-z_]+\.py)"', engine)))
+            self.assertIn("sourcing.py", started)
+            for script, args in [("kicad_hub.py", ["status", "--help"])] + [(s, ["--help"]) for s in started]:
                 r = subprocess.run([sys.executable, "-P", os.path.join(SCRIPTS, script), *args],
                                    cwd=elsewhere, capture_output=True, text=True)
-                self.assertEqual(r.returncode, 0, f"{script}: {r.stderr[-300:]}")
+                # some have no --help and stop at their arguments, after the imports
+                self.assertNotIn("ModuleNotFoundError", r.stderr, script)
+                if script in ("kicad_hub.py", "report.py", "sourcing.py"):
+                    self.assertEqual(r.returncode, 0, f"{script}: {r.stderr[-300:]}")
