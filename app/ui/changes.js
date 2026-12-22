@@ -13,6 +13,7 @@ function changesText() {
   if (changes.what === "conflict") return { title: who ? `Yours and ${who}'s` : "Yours and the one on GitHub", before: "Yours", after: who ? `${who}'s` : "On GitHub",
     gone: "Only in yours", new: who ? `Only in ${who}'s` : "Only on GitHub" };
   if (changes.what === "incoming") return { title: who ? `What ${who} changed on GitHub` : "What changed on GitHub", before: "Before", after: "On GitHub" };
+  if (changes.what.startsWith("since:")) return { title: `What has changed since "${changes.who}"`, before: "Then", after: "Now" };
   return { title: "What you changed since the last saved version", before: "Last version", after: "Now" };
 }
 

@@ -1,4 +1,5 @@
 """Tests of scripts/kicad.py and scripts/kicad_hub.py with a fake kicad-cli (no KiCad needed)."""
+import argparse
 import contextlib
 import glob
 import io
@@ -1110,6 +1111,32 @@ class VersionsTest(unittest.TestCase):
         s = self.versions()
         self.assertEqual((s["branch"], s["versions"]["branch"]), ("usb", "usb"))
         self.assertEqual([f["path"] for f in s["versions"]["changed"]], ["luz.kicad_pcb"])
+
+    def test_the_list_of_versions_is_the_board_s(self):
+        self.write(".kicad-hub/status.json", json.dumps({"project": "luz", "versions": {"git": True}}))
+        self.git("init", "-q", "-b", "main")
+        self.git("add", ".")
+        self.git("commit", "-qm", "First version")
+        self.write("luz.kicad_pcb", "{ }")
+        self.write("Módulo [1].step", "x")
+        self.git("add", ".")
+        self.git("commit", "-qm", "R4 to 82k")
+        self.write("README.md", "words")
+        self.write(".github/workflows/kicad.yml", "on: push")
+        self.git("add", ".")
+        self.git("commit", "-qm", "Not of the design")
+        v = self.versions()["versions"]
+        self.assertEqual([(h["message"], h["who"], h["what"]) for h in v["history"]],
+                         [("R4 to 82k", "a", ["3D model", "Board"]),
+                          ("First version", "a", ["Board", "Project settings", "Schematic"])])
+        self.assertEqual(v["paths"], [""])
+        self.assertRegex(v["history"][0]["id"], r"^[0-9a-f]{40}$")
+
+    def test_what_to_compare_is_never_an_option_of_git(self):
+        self.assertEqual(kicad_hub.compared("since:9a1b2c3"), "since:9a1b2c3")
+        for bad in ("since:--output=x", "since:HEAD", "other"):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                kicad_hub.compared(bad)
 
     def test_the_status_of_another_project_is_left_alone(self):
         self.write(".kicad-hub/status.json", json.dumps({"project": "other", "versions": {"git": True}}))

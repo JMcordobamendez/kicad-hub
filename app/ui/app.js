@@ -34,6 +34,8 @@ let closing = null; // KiCad has the project open: {what, name, args} of the act
 let sides = {}; // path -> "mine" or "theirs": nothing chosen beforehand, one of the two is given up
 let sidesChosen = null; // the check (checked_at) whose conflicts were just settled: don't ask again
 let chooseNote = ""; // why the folder just picked can't be opened
+let goingBack = null; // the version of the list asked to go back to: {id, message, date}
+let allVersions = false; // the whole list, not the last ones
 let offered = null; // {folder, projects: [{name, folder}]}: the folder picked holds several, to choose one
 let view = "status"; // the section shown: "status", "parts" or "versions"
 let themesOpen = false; // the theme picker, behind its button
@@ -304,7 +306,7 @@ function versionsMain() {
   else if (!v.repo) {
     cards = versionsCard("v-here", "On this computer", `<span class="versions-line">This folder doesn't keep versions yet. Keep one each time the board is worth going back to.</span>`,
       actButton("keep", "Start keeping versions", true));
-  } else cards = hereCard(v) + (!v.head ? "" : onChange(v) ? changeCard(v) + githubCard(v) : githubCard(v) + changeCard(v));
+  } else cards = hereCard(v) + (!v.head ? "" : onChange(v) ? changeCard(v) + githubCard(v) : githubCard(v) + changeCard(v)) + historyCard(v);
   return `${head}${bothBanner()}${bothSaid() ? "" : versionsSaid()}<div class="versions">${cards}</div>`;
 }
 
@@ -322,6 +324,41 @@ function hereCard(v) {
     ${n > 8 ? `<span class="file-chip">+${n - 8}</span>` : ""}</div>`;
   return versionsCard("v-here", "On this computer", `<span class="versions-line">${esc(text)}</span>${chips}${others}`,
     `${v.head ? seeChanges("saved", v.changed) : ""}${actButton("save", "Save version", true)}`);
+}
+
+const SOME = 5;
+
+/** The versions kept, each to look at or to go back to. The first is the board as saved now:
+    going back to it is undoing what has not been saved. */
+function historyCard(v) {
+  const list = v.history || [];
+  const dirty = (v.changed || []).length > 0;
+  if (list.length < 2 && !(list.length && dirty)) return "";
+  const alone = new Set(list.map((h) => h.who)).size < 2;
+  const row = (h, i) => {
+    const now = i === 0 && !dirty;
+    return `<li><div class="version-text"><strong>${esc(h.message)}</strong>
+        <span class="muted">${esc(moment(h.date))}${alone ? "" : ` · ${esc(h.who)}`} · <span>${esc(h.what.slice(0, 3).join(", "))}${h.what.length > 3 ? "…" : ""}</span></span></div>
+      ${now ? `<span class="version-now">This is what you have now</span>`
+        : `<div class="version-buttons"><button type="button" class="pill" data-see="since:${esc(h.id)}" data-who="${esc(h.message)}">See what changed since</button>
+        <button type="button" class="pill" data-back="${esc(h.id)}" ${versionsBusy ? "disabled" : ""}>Go back to this one</button></div>`}</li>`;
+  };
+  return `<section class="card history" aria-labelledby="v-history"><h2 id="v-history">Earlier versions</h2>
+    <ol>${list.slice(0, allVersions ? list.length : SOME).map(row).join("")}</ol>
+    ${list.length > SOME && !allVersions ? `<button type="button" class="pill" data-act="all-versions">Show all ${list.length}</button>` : ""}</section>`;
+}
+
+function backDialog() {
+  if (!goingBack) return "";
+  const dirty = ((versionsInfo() || {}).changed || []).length > 0;
+  return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="back-title"><div class="modal-card">
+    <h2 id="back-title">Go back to this version?</h2>
+    <p><strong>${esc(goingBack.message)}</strong> <span class="muted">${esc(moment(goingBack.date))}</span></p>
+    <p>The schematic, the board and their libraries will be as they were then.</p>
+    <p class="muted">Nothing is lost: ${dirty ? "what you have not saved yet is saved first as a version, and the later ones stay in the list" : "the later versions stay in the list"}, so you can also come back.</p>
+    <div class="modal-buttons"><button type="button" class="pill" data-act="back-cancel">Cancel</button>
+      <button type="button" class="pill primary" data-act="back-go">Go back to it</button></div>
+  </div></div>`;
 }
 
 const onChange = (v) => !!v.branch && v.branch !== v.default;
@@ -485,7 +522,7 @@ function conflictDialog() {
 async function versionAct(name, args) {
   closing = null;
   versionsBusy = true;
-  say(true, { send_review: "Sending…", update_project: "Updating…", back_to_main: "Switching…" }[name] || "Working…", true);
+  say(true, { send_review: "Sending…", update_project: "Updating…", back_to_main: "Switching…", go_back_to: "Going back…" }[name] || "Working…", true);
   render();
   try {
     const r = await core.invoke(name, args || {});
@@ -856,7 +893,7 @@ function statusMain(s) {
 // Every render makes the page again, and a check ends every time KiCad saves: without this,
 // whoever moves with the keyboard would be sent back to the start each time.
 
-const MARKS = ["data-act", "data-view", "data-theme", "data-id", "data-g", "data-place", "data-side", "data-see", "data-offered", "name", "value"];
+const MARKS = ["data-act", "data-view", "data-theme", "data-id", "data-g", "data-place", "data-side", "data-see", "data-offered", "data-back", "name", "value"];
 let lastFocus = null; // where the keyboard was, while its button is disabled or gone
 let dialogFrom = null; // what opened the dialog, to go back to it
 
@@ -933,7 +970,7 @@ function render() {
   if (naming) { const el = document.getElementById("change-name"); if (el) naming.name = el.value; }
   if (joining) readJoining();
   const here = whereFocus(root), dialogBefore = dialogName(root);
-  root.innerHTML = state.project ? project() + saveDialog() + changeDialog() + githubDialog() + (closeDialog() || conflictDialog()) : welcome();
+  root.innerHTML = state.project ? project() + saveDialog() + changeDialog() + githubDialog() + backDialog() + (closeDialog() || conflictDialog()) : welcome();
   if (offered) root.innerHTML += offeredDialog();
   for (const el of root.querySelectorAll(".nav, .main, .welcome")) el.inert = !!dialogName(root); // under a dialog, not reachable
   putFocus(root, here, dialogBefore);
@@ -950,6 +987,7 @@ async function chooseProject(index) { // of the ones offered, else in the system
     state = await (index === undefined ? core.invoke("choose_project", {}) : core.invoke("choose_offered", { index }));
     if (state.project && state.project.dir !== before) { // nothing said about the other project stays
       notice = null; orderNote = ""; versionsNote = null; partsNote = null; partsPinned = null; partsHover = null; partsFilter = "";
+      allVersions = false; goingBack = null;
       board = null; boardFor = undefined;
     }
   } catch (e) {
@@ -991,6 +1029,10 @@ document.addEventListener("click", (ev) => {
     render();
     act("set_theme", { theme: el.dataset.theme });
   } else if (el.dataset.see) openChanges(el.dataset.see, el.dataset.who);
+  else if (el.dataset.back) { goingBack = (versionsInfo().history || []).find((h) => h.id === el.dataset.back) || null; render(); }
+  else if (el.dataset.act === "back-cancel") { goingBack = null; render(); }
+  else if (el.dataset.act === "back-go") { const { id } = goingBack; goingBack = null; versionAct("go_back_to", { id }); }
+  else if (el.dataset.act === "all-versions") { allVersions = true; render(); }
   else if (el.dataset.offered) chooseProject(+el.dataset.offered);
   else if (el.dataset.act === "offered-cancel") { offered = null; render(); }
   else if (el.dataset.act === "open-github") versionAct("open_github");
@@ -1163,8 +1205,8 @@ document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && joining && !joining.busy) { joining = null; render(); }
   // preventDefault: the dialog closes, the focus goes back to the button that opened it, and this same Enter would press it
   if (ev.key === "Enter" && joining && !joining.busy && ev.target.id === "github-address") { ev.preventDefault(); githubGo(); }
-  if (ev.key === "Escape" && (saving || naming || closing || offered) && !(saving || naming || {}).busy) {
-    saving = null; naming = null; closing = null; offered = null;
+  if (ev.key === "Escape" && (saving || naming || closing || offered || goingBack) && !(saving || naming || {}).busy) {
+    saving = null; naming = null; closing = null; offered = null; goingBack = null;
     render();
   }
   // in the note, Enter is a new line and Ctrl+Enter saves

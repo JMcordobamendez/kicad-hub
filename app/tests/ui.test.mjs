@@ -47,7 +47,7 @@ function mockCore(initial) {
         return window.CHANGES;
       }
       if (name === "show_footprints") return { ok: true, message: `Selected ${args.ids.length} items in KiCad.` };
-      if (["connect_github", "add_checks", "new_change", "send_review", "update_project", "keep_sides", "back_to_main"].includes(name)) {
+      if (["connect_github", "add_checks", "new_change", "send_review", "update_project", "keep_sides", "back_to_main", "go_back_to"].includes(name)) {
         if (window.VERSION_ERROR) throw window.VERSION_ERROR;
         return { ok: true, message: `done: ${name}` };
       }
@@ -819,6 +819,44 @@ await test("on GitHub: a way there, and no Send with nothing to send", async () 
   assert.equal(await page.locator("[data-act='send']").count(), 1);
   await push({ upstream: "" });                                                  // never sent
   assert.equal(await page.locator("[data-act='send']").count(), 1);
+  await page.close();
+});
+
+await test("earlier versions: what changed since, and going back to one", async () => {
+  const history = [["f1".repeat(20), "Part numbers", "Ana"], ["e2".repeat(20), "Added R2 on CC2", "Ana"], ["d3".repeat(20), "First version", "Luis"]]
+    .concat([1, 2, 3, 4].map((n) => [`c${n}`.repeat(20), `Older ${n}`, "Ana"]))
+    .map(([id, message, who], i) => ({ id, message, who, date: `2026-12-${20 - i}T10:00:00+01:00`, what: ["Board", "Schematic"] }));
+  const versions = { ...fixture("status-tidy.json").versions, branch: "main", default: "main", conflicts: [], history, changed: [] };
+  const push = (v) => page.evaluate((s) => window.pushState(s), { ...base, status: { ...fixture("status-tidy.json"), versions: { ...versions, ...v } } });
+  const page = await open({ ...base, status: { ...fixture("status-tidy.json"), versions } });
+  await page.click(".nav [data-view='versions']");
+  assert.equal(await page.locator(".history li").count(), 5);
+  await page.click("[data-act='all-versions']");
+  assert.equal(await page.locator(".history li").count(), 7);
+  assert.match(await page.textContent(".history li:nth-child(1)"), /This is what you have now/);
+  assert.equal(await page.locator(".history li:nth-child(1) button").count(), 0);
+  assert.match(await page.textContent(".history li:nth-child(3)"), /18 Dec, .* · Luis · Board, Schematic/);
+  if (shots) await page.screenshot({ path: join(shots, "history.png"), fullPage: true });
+  await page.click(".history li:nth-child(2) [data-see]");
+  assert.deepEqual((await page.evaluate(() => window.calls)).at(-1), ["see_changes", { what: "since:" + "e2".repeat(20) }]);
+  assert.equal(await page.textContent(".changes h1, .changes h2"), 'What has changed since "Added R2 on CC2"');
+  await page.keyboard.press("Escape");
+  await page.click(".history li:nth-child(2) [data-back]");
+  assert.match(await page.textContent(".modal"), /Nothing is lost: the later versions stay in the list/);
+  await page.keyboard.press("Escape");
+  assert.equal(await page.$(".modal"), null);
+  await push({ changed: [{ path: "a.kicad_pcb", what: "Board", how: "changed" }] }); // not saved: the last one can be gone back to
+  await page.click(".history li:nth-child(1) [data-back]");
+  assert.match(await page.textContent(".modal"), /what you have not saved yet is saved first/);
+  if (shots) await page.screenshot({ path: join(shots, "go-back.png") });
+  await page.evaluate(() => { window.VERSION_ERROR = "kicad-open:board"; });
+  await page.click("[data-act='back-go']");
+  assert.match(await page.textContent(".modal h2"), /Close the board in KiCad first/);
+  await page.evaluate(() => { window.VERSION_ERROR = null; });
+  await page.click("[data-act='close-retry']");
+  assert.deepEqual((await page.evaluate(() => window.calls)).at(-1), ["go_back_to", { id: "f1".repeat(20), anyway: false }]);
+  await push({ history: history.slice(0, 1) });                                  // just one, and it is this one
+  assert.equal(await page.locator(".history").count(), 0);
   await page.close();
 });
 
