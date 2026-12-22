@@ -495,12 +495,17 @@ await test("who changed what on GitHub, and what both have changed", async () =>
   assert.equal(await page.textContent(".incoming"), "Ana changed the project settings on GitHub.");
   assert.ok(await page.$eval(".versions [data-act='update']", (b) => b.classList.contains("strong")));
   if (shots) await page.screenshot({ path: join(shots, "incoming.png"), fullPage: true });
+  await page.evaluate(() => { window.VERSION_ERROR = "Save a version first, then Update."; });
+  await page.click(".both [data-act='update']");
+  await page.waitForSelector(".both-said");                                     // the answer beside the button
+  assert.equal(await page.textContent(".both-said"), "Save a version first, then Update.");
+  if (shots) await page.screenshot({ path: join(shots, "incoming-said.png") });
   await page.setViewportSize({ width: 400, height: 860 });
   assert.ok(await page.isVisible(".both [data-act='update']"));                 // also in the strip beside KiCad
   if (shots) await page.screenshot({ path: join(shots, "incoming-side.png") });
   await page.evaluate((s) => window.pushState(s), { ...base, status: { ...fixture("status-tidy.json"),
-    versions: { ...versions, incoming: [{ path: "a", what: "Board", who: ["You"], both: true }] } } });
-  assert.match(await page.textContent(".both p"), /^You also changed the board from another computer/);
+    versions: { ...versions, incoming: [{ path: "a", what: "Board", who: ["You"], both: true }], changed: [{ path: "a", what: "Board" }] } } });
+  assert.match(await page.textContent(".both p"), /^You also changed the board from another computer.*so save a version and press Update/);
   await page.close();
 });
 

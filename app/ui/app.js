@@ -301,7 +301,7 @@ function incomingLines(v) {
     const who = listed([...new Set(some.flatMap((f) => f.who))]) || "Someone";
     const what = listed(some.length > 3 ? [...some.slice(0, 2).map((f) => f.what), `${some.length - 2} files more`] : some.map((f) => f.what));
     const from = who === "You" ? "from another computer" : "on GitHub";
-    return also ? `${who} also changed ${what} ${from}. KiCad files can't be combined: only one side will stay, so press Update before you go on.`
+    return also ? `${who} also changed ${what} ${from}. KiCad files can't be combined: only one side will stay, so ${(v.changed || []).length ? "save a version and " : ""}press Update before you go on.`
       : `${who} changed ${what} ${from}.`;
   };
   return { both: say(files.filter((f) => f.both), true), rest: say(files.filter((f) => !f.both), false) };
@@ -312,7 +312,7 @@ function bothBanner() {
   const v = versionsInfo();
   const both = v && !(v.conflicts || []).length ? incomingLines(v).both : "";
   if (!both) return "";
-  const said = versionsNote ? `<span class="side-only" role="status">${esc(versionsNote.message)}</span>` : "";
+  const said = versionsNote ? `<span class="both-said" role="status">${esc(versionsNote.message)}</span>` : "";
   return `<section class="both" aria-label="Changed on both sides"><p role="status">${esc(both)}</p>
     <button type="button" class="pill" data-act="update" ${versionsBusy ? "disabled" : ""}>Update</button>${said}</section>`;
 }
