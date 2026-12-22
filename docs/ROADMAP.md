@@ -797,6 +797,11 @@ Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per P
       Parts: a wide board goes over the list and stays in view, and names are never cut in
       the middle of a word. Theme is a small button. The keyboard: every render keeps the
       focus, Tab stays inside a dialog, and closing it goes back to what opened it
+- [x] **How to fix it** (in review, 2026-12-22): under each row, two or three steps with the
+      keys and menus of KiCad 10 and a drawing of how it is and how it should be
+      (`app/ui/guides.js`, about 30 guides for over 100 kinds of row). A test asks for a guide
+      for every kind the engine gives, except a short list of rare ones. The names of the
+      menus were compared with KiCad 10.0.4's own
 - [x] **What it really costs** (in review, 2026-12-22). The card gave the price of the parts
       under "What it costs to build", which made a board look like $1.57. Now it says they
       are the parts, and adds having 5 boards made, with the parts soldered by the fab or by

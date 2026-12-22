@@ -1,9 +1,10 @@
 // Tests of the app's page (app/ui/) in Chromium, with a stand-in for the app's core.
 //
-//     node app/tests/ui.test.mjs [--shots DIR]
+//     node app/tests/ui.test.mjs [--shots DIR] [--part 1/4]
 //
 // Needs Playwright (require("playwright") or npm i playwright). --shots saves a screenshot
-// of each screen, in both layouts and every theme, to look at.
+// of each screen, in both layouts and every theme, to look at. --part runs one test of
+// each four, to run the parts at the same time.
 import { createRequire } from "node:module";
 import { readFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -16,6 +17,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const page_url = pathToFileURL(join(here, "..", "ui", "index.html")).href;
 const fixture = (name) => JSON.parse(readFileSync(join(here, "fixtures", name), "utf8"));
 const shots = process.argv.includes("--shots") ? process.argv[process.argv.indexOf("--shots") + 1] : "";
+const [part, parts] = process.argv.includes("--part") ? process.argv[process.argv.indexOf("--part") + 1].split("/").map(Number) : [1, 1];
 if (shots) mkdirSync(shots, { recursive: true });
 
 const PROJECT = { dir: "C:/boards/riego/hardware/riego-nodo-base", work: "C:/boards/riego", name: "riego-nodo-base" };
@@ -68,6 +70,7 @@ let failures = 0;
 
 async function open(state, width = 1280, height = 900) {
   const page = await browser.newPage({ viewport: { width, height } });
+  page.setDefaultTimeout(8000); // a failure is said soon
   page.on("pageerror", (e) => { failures++; console.error("page error:", e.message); });
   await page.addInitScript(mockCore, state);
   await page.goto(page_url);
@@ -75,7 +78,9 @@ async function open(state, width = 1280, height = 900) {
   return page;
 }
 
+let asked = 0;
 async function test(name, fn) {
+  if (asked++ % parts !== part - 1) return;
   try {
     await fn();
     console.log(`ok   ${name}`);
@@ -204,6 +209,49 @@ await test("Show in KiCad in the strip: tap the row", async () => {
   await page.click(".row[data-id='r3'] .row-title");
   assert.deepEqual((await page.evaluate(() => window.calls)).at(-1), ["show_in_kicad", { id: "r3" }]);
   assert.equal(await page.isVisible("text=Tap one and KiCad selects it on the board."), true);
+  await page.close();
+});
+
+/** Rare ones, that say it all in their title. */
+const NO_GUIDE = ["bus_definition_conflict", "bus_entry_needed", "bus_to_bus_conflict", "bus_to_net_conflict", "diff_pair_uncoupled_length_too_long",
+  "different_unit_net", "duplicate_pins", "extra_units", "field_name_whitespace", "item_on_disabled_layer", "items_not_allowed", "length_out_of_range",
+  "mirrored_text_on_front_layer", "net_not_bus_member", "nonmirrored_text_on_back_layer", "simulation_model_issue", "skew_out_of_range",
+  "stacked_pin_name", "too_many_vias", "undefined_netclass", "unresolved_variable"];
+
+await test("how to fix it: every row the engine can give, but the ones with nothing to say", async () => {
+  const python = readFileSync(join(here, "../../scripts/status.py"), "utf8");
+  const table = (name) => python.split(`\n${name} = {\n`)[1].split("\n}\n")[0];
+  const kinds = [...(table("DRC") + "\n" + table("ERC")).matchAll(/^    "(\w+)":/gm)].map((m) => m[1])
+    .concat([...python.matchAll(/row\("(?:parts|datasheets)", "(\w+)"/g)].map((m) => m[1]), "missing_voltage", "missing_value");
+  assert.ok(kinds.length > 100);
+  const page = await open(base);
+  const none = await page.evaluate((all) => all.filter((kind) => !guideOf({ kind })), kinds);
+  assert.deepEqual([...new Set(none)].sort(), NO_GUIDE);
+  const art = await page.evaluate(() => Object.values(GUIDES).filter((g) => !ART[g.art] || g.steps.length < 2 || !guideArt(g)));
+  assert.deepEqual(art, []);
+  const unknown = await page.evaluate((all) => Object.keys(GUIDE_OF).filter((k) => !all.includes(k) && !/^missing_/.test(k)), kinds);
+  assert.deepEqual(unknown, []);                              // a kind misspelt
+  const status = fixture("status-tidy.json");
+  status.items = [["silk_overlap", "board"], ["pin_not_connected", "schematic"], ["length_out_of_range", "board"]]
+    .map(([kind, area], i) => ({ id: `k${i}`, kind, area, title: `Row ${i}`, detail: "", refs: [], footprints: ["f"], select: [] }));
+  await page.evaluate((s) => window.pushState(s), { ...base, status, features: { show_in_kicad: true } });
+  assert.equal(await page.locator(".how").count(), 2);
+  await page.focus("[data-how='k0']");
+  await page.keyboard.press("Enter");
+  assert.match(await page.textContent("#guide-k0"), /move it with M to an empty place/);
+  assert.equal(await page.textContent("#guide-k0 kbd >> nth=0"), "M");
+  assert.equal(await page.getAttribute("[data-how='k0']", "aria-expanded"), "true");
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.how), "k0");
+  await page.click("[data-how='k1']");                         // one at a time
+  assert.equal(await page.locator(".guide").count(), 1);
+  await page.click(".guide");                                  // reading it is not asking KiCad to show it
+  assert.equal((await page.evaluate(() => window.calls)).some(([n]) => n === "show_in_kicad"), false);
+  await page.click("[data-how='k1']");
+  assert.equal(await page.locator(".guide").count(), 0);
+  if (shots) {                                                 // all of them, to look at
+    await page.evaluate(() => { document.querySelector(".rows").innerHTML = Object.entries(GUIDES).map(([k, g]) => { GUIDE_OF[k] = k; return `<li class="row">${guideHtml({ id: k, kind: k })}</li>`; }).join(""); });
+    await page.locator(".rows").screenshot({ path: join(shots, "guides.png") });
+  }
   await page.close();
 });
 

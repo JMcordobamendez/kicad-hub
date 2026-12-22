@@ -34,6 +34,7 @@ let closing = null; // KiCad has the project open: {what, name, args} of the act
 let sides = {}; // path -> "mine" or "theirs": nothing chosen beforehand, one of the two is given up
 let sidesChosen = null; // the check (checked_at) whose conflicts were just settled: don't ask again
 let chooseNote = ""; // why the folder just picked can't be opened
+let fixing = null; // the row whose steps are open
 let goingBack = null; // the version of the list asked to go back to: {id, message, date}
 let allVersions = false; // the whole list, not the last ones
 let offered = null; // {folder, projects: [{name, folder}]}: the folder picked holds several, to choose one
@@ -159,7 +160,8 @@ function rows(some, all, canShow) {
     return `<li class="row${it.blocking ? " blocking" : ""}${show ? " can-show" : ""}${twin ? " twin" : ""}" data-id="${esc(it.id)}">
       <span class="row-main"><span class="chip">${esc(it.ref || AREA_LABEL[it.area] || "")}</span>
       <span class="row-text"><span class="row-title">${esc(it.title)}</span>
-        ${it.detail ? `<span class="row-detail">${esc(it.detail)}</span>` : ""}${said}</span></span>${button}</li>`;
+        ${it.detail ? `<span class="row-detail">${esc(it.detail)}</span>` : ""}${guideOf(it) ? `<button type="button" class="how" data-how="${esc(it.id)}" aria-expanded="${fixing === it.id}"
+          ${fixing === it.id ? `aria-controls="guide-${esc(it.id)}"` : ""}>How to fix it</button>` : ""}${said}</span></span>${button}${fixing === it.id && guideOf(it) ? guideHtml(it) : ""}</li>`;
   }).join("")}</ul>`;
 }
 
@@ -908,7 +910,7 @@ function statusMain(s) {
 // Every render makes the page again, and a check ends every time KiCad saves: without this,
 // whoever moves with the keyboard would be sent back to the start each time.
 
-const MARKS = ["data-act", "data-view", "data-theme", "data-id", "data-g", "data-place", "data-side", "data-see", "data-offered", "data-back", "name", "value"];
+const MARKS = ["data-act", "data-view", "data-theme", "data-id", "data-g", "data-place", "data-side", "data-see", "data-offered", "data-back", "data-how", "name", "value"];
 let lastFocus = null; // where the keyboard was, while its button is disabled or gone
 let dialogFrom = null; // what opened the dialog, to go back to it
 
@@ -1044,6 +1046,7 @@ document.addEventListener("click", (ev) => {
     render();
     act("set_theme", { theme: el.dataset.theme });
   } else if (el.dataset.see) openChanges(el.dataset.see, el.dataset.who);
+  else if (el.dataset.how) { fixing = fixing === el.dataset.how ? null : el.dataset.how; render(); }
   else if (el.dataset.back) { goingBack = (versionsInfo().history || []).find((h) => h.id === el.dataset.back) || null; render(); }
   else if (el.dataset.act === "back-cancel") { goingBack = null; render(); }
   else if (el.dataset.act === "back-go") { const { id } = goingBack; goingBack = null; versionAct("go_back_to", { id }); }
@@ -1115,7 +1118,7 @@ document.addEventListener("click", (ev) => {
 
 // In the strip the whole row is the button (there is no room for one).
 document.addEventListener("click", (ev) => {
-  if (ev.target.closest("button") || !core) return;
+  if (ev.target.closest("button, .guide") || !core) return;
   const row = ev.target.closest(".row.can-show");
   if (row && window.matchMedia("(max-width: 719px)").matches) showInKiCad(row.dataset.id);
 });
