@@ -10,7 +10,7 @@ and GitHub Pages. No extra server to maintain.
 kicad-hub is an independent project, not affiliated with or endorsed by the KiCad
 project. KiCad is a trademark of its respective owners.
 
-> **Status:** v1.5 — CI checks, BOM review, suppliers, fab package, variants and the
+> **Status:** v1.8 — CI checks, BOM review, suppliers, fab package, variants and the
 > design portal (compare, comments, nets, cross-probing) work and are tested on every push with a real
 > board (see [what works today](#what-works-today)); the setup is one workflow file with
 > nothing to edit (see [Quickstart](#quickstart)), and the same checks run on a PC with the
