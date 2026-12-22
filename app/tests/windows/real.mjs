@@ -76,6 +76,9 @@ git(mine, "add", "-A");
 git(mine, "commit", "-q", "-m", "First version");
 git(mine, "push", "-q", "-u", "origin", "main");
 
+/** What git sees changed, but for KiCad's own local history, which the app never saves. */
+const pending = () => git(mine, "status", "--porcelain", "--", "hw", ":(exclude)hw/.history");
+
 let page, browser;
 const status = () => JSON.parse(readFileSync(join(mine, ".kicad-hub", "status.json"), "utf8"));
 const settled = () => until("a finished check", async () => {
@@ -148,7 +151,7 @@ print(f.reference_field.text.value)`);
     await page.click("[data-act='save-go']");
     await until("the version", () => git(mine, "log", "-1", "--format=%s") === "Moved a capacitor", 30);
     await settled();
-    assert.equal(git(mine, "status", "--porcelain", "--", "hw"), "");
+    assert.equal(pending(), "");
   });
 
   await step("Start a change and Send for review", async () => {
@@ -221,7 +224,7 @@ b.save()`);
     await page.keyboard.press("Escape");
     await page.check("input[name='side-0'][value='theirs']");
     await page.click("[data-act='conflict-go']");
-    await until("Ana's board", () => thickness() === "0.8" && !git(mine, "status", "--porcelain", "--", "hw"), 60);
+    await until("Ana's board", () => thickness() === "0.8" && !pending(), 60);
     await settled();
     await page.screenshot({ path: join(shots, "8-end.png") });
   });
