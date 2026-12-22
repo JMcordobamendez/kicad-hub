@@ -8,8 +8,9 @@ one sentence, five indicators (Schematic, Board, In sync, Parts, Datasheets) and
 things to tidy up, the ones that stop an order first. Full window, or a 400 px strip down
 the right-hand side of the screen. Five themes.
 
-Roadmap phase 7E. **Preview**: the quick check, the window, *Show in KiCad* and *Prepare
-the order* work; the Windows installer (with its own Python) comes next.
+Roadmap phase 7E. **Preview**: the quick check, the window, *Show in KiCad*, *Prepare
+the order*, versions and the Windows installer (with its own Python) work, tried on a
+Windows Server machine with KiCad 10; not yet on many people's PCs.
 
 **Parts** shows where each part goes: the board drawn from the `.kicad_pcb` (top or
 bottom) beside the BOM grouped by part. Point at a line and its parts light up on the
