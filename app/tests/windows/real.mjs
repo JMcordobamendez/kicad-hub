@@ -97,8 +97,6 @@ try {
     const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222" };
     delete env.KICAD_CLI;
     spawn(join(APP, "kicad-hub.exe"), ["--project", mine], { detached: true, stdio: "ignore", env }).unref();
-    await sleep(8000);
-    console.log(powershell("(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Select-Object -First 1).CommandLine; netstat -ano | Select-String 9222"));
     browser = await until("the app's window", () => chromium.connectOverCDP("http://127.0.0.1:9222"), 60);
     page = await until("the app's page", () => browser.contexts()[0].pages()[0], 30);
     page.on("pageerror", (e) => { console.error("page error:", e.message); process.exitCode = 1; });
@@ -113,7 +111,10 @@ try {
   await step("Show in KiCad selects the parts on the open board", async () => {
     const button = page.locator(".row button", { hasText: "Show in KiCad" }).first();
     await button.click();
-    const said = await until("an answer", async () => (await page.locator(".row .said").first().textContent()).trim(), 40);
+    const said = await until("an answer", async () => {
+      const text = (await page.locator(".row .said").first().textContent()).trim();
+      return text.startsWith("Asking") ? "" : text;
+    }, 40);
     console.log(`     ${said}`);
     assert.match(said, /Selected/);
     assert.ok(Number(inKiCad("print(len(b.get_selection()))")) > 0);
