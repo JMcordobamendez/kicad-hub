@@ -89,7 +89,7 @@ in the browser full of jargon) and commissioned a **desktop app beside KiCad** (
 merged; phase 7D done in the app (#72, #73). v1.6.0 published with the installer and the
 plugin (2026-11-28); v1.7.0 (2026-12-22) adds Parts and the review of the app; v1.8.0
 (2026-12-22) adds "See what changed" and safe updates, tried with the installer and KiCad
-open together on a real Windows. Next: the owner uses it on their own PC with a real board
+open together on a real Windows; v1.8.1 the same day corrects its frames and colours. Next: the owner uses it on their own PC with a real board
 (above all Send for review, signed in to GitHub). Left in B: KiBot optional.
 Left in A: the template repository. Then versions without the terminal (D).
 
@@ -788,7 +788,7 @@ Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per P
       Not covered: signing in to GitHub (a local repository stood in for it) and the
       owner's own PC. Seen there: when KiCad fills the copper zones again, small changes all
       over the board join into one frame almost as big as the board (fixed, next item)
-- [x] **Frames where the change is** (in review, 2026-12-22; owner: "arregla el recuadro").
+- [x] **Frames where the change is** (#81, for v1.8.1, 2026-12-22; owner: "arregla el recuadro").
       Reproduced with KiCad 10.0.4 on the example: C25 moved 1.5 mm and the zones filled
       again gave one frame of 55 x 26 mm on six layers. KiCad draws the arcs of a zone with
       other corners each time it fills it: thousands of corners differ, 95 % of them less than
