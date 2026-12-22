@@ -31,6 +31,7 @@ function mockCore(initial) {
       if (name === "set_theme") state = { ...state, theme: args.theme };
       if (name === "set_mode") state = { ...state, mode: args.mode };
       if (name === "check_now") state = { ...state, checking: true };
+      if (name === "choose_offered") state = { ...state, project: window.NEXT_PROJECT };
       if (name === "choose_project" && window.CHOOSE_ERROR) throw window.CHOOSE_ERROR;
       if (name === "choose_project") state = { ...state, project: window.NEXT_PROJECT || state.project };
       if (name === "show_in_kicad") return window.SHOWN || { ok: true, message: "Selected 2 items in KiCad." };
@@ -38,7 +39,7 @@ function mockCore(initial) {
         if (window.ORDER_ERROR) throw window.ORDER_ERROR;
         state = { ...state, ordering: "Starting" };
       }
-      if (name === "new_repository") return null;
+      if (name === "new_repository" || name === "open_github") return null;
       if (name === "open_package" || name === "open_review") return null;
       if (name === "get_board") return window.BOARD || null;
       if (name === "see_changes") {
@@ -311,7 +312,7 @@ await test("changes and review: where you are, the buttons, Start a change, Send
   await page.click(".nav [data-view='versions']");
   assert.equal(await page.textContent(".where"), 'You are on the change "move-usb". 2 versions not sent for review yet.');
   const buttons = await page.$$eval(".versions-buttons .pill", (e) => e.map((b) => b.textContent));
-  assert.deepEqual(buttons, ["Send for review", "Accept change", "Back to main", "Start another change", "Update"]);
+  assert.deepEqual(buttons, ["Send for review", "Accept change", "Back to main", "Start another change", "Update", "Open on GitHub"]);
   assert.ok(await page.$eval("[data-act='send']", (b) => b.classList.contains("strong")));   // the next step
   await page.click("[data-act='change']");
   await page.fill("#change-name", "Move the USB connector");
@@ -731,6 +732,93 @@ await test("two rows with the same title show their detail in the strip", async 
   const page = await open({ ...base, status }, 400, 1000);
   assert.deepEqual(await page.$$eval(".row-detail", (e) => e.filter((x) => x.checkVisibility()).map((x) => x.textContent)),
                    ["On the Connectors sheet.", "On the Power sheet."]);
+  await page.close();
+});
+
+await test("a folder with several projects: they are offered, and one opens", async () => {
+  for (const [width, project] of [[1280, null], [400, PROJECT]]) {
+    const page = await open({ ...base, project, status: project ? base.status : null }, width);
+    await page.evaluate(() => {
+      window.CHOOSE_ERROR = 'several:{"folder":"KiCad","projects":[{"name":"luz","folder":"Luz de noche"},{"name":"riego","folder":"Riego"}]}';
+      window.NEXT_PROJECT = { dir: "C:/KiCad/Riego", work: "C:/KiCad/Riego", name: "riego" };
+    });
+    if (width > 500) await page.click("[data-act='choose']");
+    else await page.evaluate(() => document.querySelector("[data-act='choose']").click());
+    assert.equal(await page.textContent(".modal h2"), "Which project?");
+    assert.deepEqual(await page.$$eval(".offered strong", (e) => e.map((x) => x.textContent)), ["luz", "riego"]);
+    if (shots) await page.screenshot({ path: join(shots, `several-${width}.png`) });
+    await page.keyboard.press("Escape");
+    assert.equal(await page.$(".modal"), null);
+    await page.evaluate(() => document.querySelector("[data-act='choose']").click());
+    await page.click(".offered li:nth-child(2) button");
+    assert.deepEqual((await page.evaluate(() => window.calls)).at(-1), ["choose_offered", { index: 1 }]);
+    assert.equal(await page.$(".modal"), null);
+    await page.close();
+  }
+});
+
+await test("saving with the keyboard, and while a check runs", async () => {
+  const page = await open(base);
+  await page.click(".nav-save");
+  await page.fill("#save-message", "One line");
+  await page.keyboard.press("Enter");                                            // in the note, a new line
+  assert.equal(await page.inputValue("#save-message"), "One line\n");
+  await page.evaluate(() => { window.SAVE_ERRORS = ["identity: Who is saving?"]; });
+  await page.keyboard.press("Control+Enter");
+  await page.waitForSelector("#save-name");
+  await page.fill("#save-name", "Ana");
+  await page.fill("#save-email", "ana@example.com");
+  // the app waits for the check before it saves: said on the button
+  await page.evaluate((s) => {
+    window.pushState({ ...s, checking: true });
+    const real = window.KH_MOCK.invoke;
+    window.KH_MOCK.invoke = async (name, args) => { await new Promise((r) => { window.letGo = r; }); return real(name, args); };
+  }, base);
+  await page.press("#save-email", "Enter");
+  assert.equal((await page.textContent("[data-act='save-go']")).trim(), "Waiting for the check to finish…");
+  await page.keyboard.press("Escape");                                           // under way: it stays
+  assert.ok(await page.$(".modal"));
+  await page.evaluate((s) => window.pushState(s), base);
+  assert.equal((await page.textContent("[data-act='save-go']")).trim(), "Saving…");
+  const before = await page.locator(".order-card").boundingBox();
+  await page.evaluate(() => window.letGo());
+  await page.waitForSelector(".modal", { state: "detached" });
+  // the answer is over the page: nothing moves under the pointer, and it goes away by itself
+  assert.equal(await page.textContent(".versions-said"), "Version saved.");
+  assert.deepEqual(await page.locator(".order-card").boundingBox(), before);
+  if (shots) await page.screenshot({ path: join(shots, "said.png") });
+  await page.waitForSelector(".versions-said", { state: "detached", timeout: 9000 });
+  await page.close();
+});
+
+await test("a part no shop has is said, not counted as in stock", async () => {
+  const order = fixture("order-done.json");
+  order.cost.unpriced = ["J1"];
+  order.short = [];
+  const page = await open({ ...base, order });
+  const text = (await page.textContent(".order-card")).replace(/\s+/g, " ");
+  assert.match(text, /One part was not found in the shops J1: not in these prices\. Look for it yourself/);
+  assert.match(text, /The rest are in stock for 100 boards\./);
+  assert.doesNotMatch(text, /Every part/);
+  await page.setViewportSize({ width: 400, height: 1000 });
+  assert.equal(await page.textContent(".side-order-line"), "One board: $53.74 · J1 not found · fab package ready");
+  await page.close();
+});
+
+await test("on GitHub: a way there, and no Send with nothing to send", async () => {
+  const versions = { ...fixture("status-tidy.json").versions, branch: "main", default: "main", changed: [], conflicts: [], remote: true,
+                     github: "https://github.com/ana/luz", checks: true, upstream: "origin/main", ahead: 0, behind: 0 };
+  const push = (v) => page.evaluate((s) => window.pushState(s), { ...base, status: { ...fixture("status-tidy.json"), versions: { ...versions, ...v } } });
+  const page = await open(base);
+  await page.click(".nav [data-view='versions']");
+  await push({});
+  assert.equal(await page.locator("[data-act='send']").count(), 0);
+  await page.click("[data-act='open-github']");
+  assert.equal((await page.evaluate(() => window.calls)).at(-1)[0], "open_github");
+  await push({ ahead: 1 });
+  assert.equal(await page.locator("[data-act='send']").count(), 1);
+  await push({ upstream: "" });                                                  // never sent
+  assert.equal(await page.locator("[data-act='send']").count(), 1);
   await page.close();
 });
 

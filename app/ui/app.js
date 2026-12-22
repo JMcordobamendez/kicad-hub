@@ -34,6 +34,7 @@ let closing = null; // KiCad has the project open: {what, name, args} of the act
 let sides = {}; // path -> "mine" or "theirs": nothing chosen beforehand, one of the two is given up
 let sidesChosen = null; // the check (checked_at) whose conflicts were just settled: don't ask again
 let chooseNote = ""; // why the folder just picked can't be opened
+let offered = null; // {folder, projects: [{name, folder}]}: the folder picked holds several, to choose one
 let view = "status"; // the section shown: "status", "parts" or "versions"
 let themesOpen = false; // the theme picker, behind its button
 
@@ -197,14 +198,19 @@ function orderCard() {
       ${more.map((b) => `<div class="price"><span class="amount">${esc(money(cost, b.each))}</span>
         <span class="what">each, if you order ${b.boards}</span></div>`).join("")}</div>
       <p class="tag-note">${esc(cost.note)}</p>`;
-    const short = o.short || [];
+    const short = o.short || [], unknown = cost.unpriced || [];
+    if (unknown.length) { // or "every part is in stock" would be read as all of them
+      const one = unknown.length === 1, names = unknown.length > 6 ? `${unknown.slice(0, 6).join(", ")} and ${unknown.length - 6} more` : listed(unknown);
+      body += `<div class="short unknown"><span class="short-head">${one ? "One part was" : `${plural(unknown.length, "part")} were`} not found in the shops</span>
+        <span><strong>${esc(names)}</strong>: not in these prices. Look for ${one ? "it" : "them"} yourself before you order the board.</span></div>`;
+    }
     if (short.length) {
       const head = `For ${o.short_for} boards, ${words(short.length)} ${short.length === 1 ? "part is" : "parts are"} short on stock`;
       body += `<div class="short"><span class="short-head">${esc(head)}</span>
         ${short.map((x) => `<div class="short-row"><span><strong>${esc(x.refs)}</strong>
           <span class="mono">${esc(x.mpn)}</span></span><span class="tag-muted">${esc(x.text)}</span></div>`).join("")}</div>`;
     } else if (o.short_for) {
-      body += `<p class="tag-note">Every part is in stock for ${esc(o.short_for)} boards.</p>`;
+      body += `<p class="tag-note">${unknown.length ? "The rest are" : "Every part is"} in stock for ${esc(o.short_for)} boards.</p>`;
     }
   } else if (o && !busy) {
     body += `<p class="tag-note">No prices this time: the suppliers did not answer.</p>`;
@@ -232,7 +238,7 @@ function orderCard() {
   const button = busy
     ? `<button type="button" class="pill primary" disabled>Preparing…</button><p class="tag-note working" role="status">${esc(stepText(state.ordering))}</p>`
     : `<button type="button" class="pill primary" data-act="order" ${state.checking ? "disabled" : ""}>${o ? "Prepare again" : "Prepare the order"}</button>
-       <p class="tag-note">${esc(when || "About three minutes: it opens the datasheet links, gets prices and stock, and makes the Gerbers and the shopping list.")}</p>`;
+       <p class="tag-note">${esc(when || "One to three minutes: it opens the datasheet links, gets prices and stock, and makes the Gerbers and the shopping list.")}</p>`;
   return `<section class="order-card" aria-labelledby="cost"><h2 id="cost">What it costs to build</h2>
     ${!o && !busy ? `<p class="tag-note">Prices, stock and the fab package are not ready yet.</p>` : ""}
     ${body}${orderTrouble() ? `<p class="tag-note said bad">${esc(orderTrouble())}</p>` : ""}${button}</section>`;
@@ -244,6 +250,7 @@ function sideOrder() {
   const cost = o && o.cost && o.cost.batches.length ? o.cost : null;
   const line = busy ? stepText(state.ordering)
     : cost ? `${cost.batches[0].boards === 1 ? "One board" : `Each of ${cost.batches[0].boards}`}: ${money(cost, cost.batches[0].each)}`
+      + ((cost.unpriced || []).length ? ` · ${cost.unpriced.length === 1 ? `${cost.unpriced[0]} not found` : `${cost.unpriced.length} parts not found`}` : "")
       + (o.short && o.short.length ? ` · ${o.short.length} short on stock` : "") + (orderIsOld() ? " · board changed since: prepare again" : o.package ? " · fab package ready" : "")
     : "";
   return `<div class="side-order side-only">
@@ -264,12 +271,20 @@ function versionsInfo() {
 /** The answer of the last version action, in the section it was asked from. */
 function versionsSaid() {
   if (!versionsNote || versionsNote.at !== view) return "";
-  return `<p class="said versions-said ${versionsNote.ok ? "good" : "bad"}" role="status">${esc(versionsNote.message)}</p>`;
+  return `<p class="said versions-said ${versionsNote.ok ? "good" : "bad"}" role="status">${esc(saidText())}</p>`;
 }
 
-function say(ok, message) {
-  versionsNote = { ok, message, at: view };
+/** Good news goes away by itself, after the time to read it; what went wrong stays. */
+function say(ok, message, busy = false) {
+  const note = versionsNote = { ok, message, busy, at: view };
+  if (ok && !busy) {
+    setTimeout(() => { if (versionsNote === note) { versionsNote = null; render(); } }, 5000 + message.length * 50);
+  }
 }
+
+/** The app waits for the check under way before it touches the versions. */
+const WAITING = "Waiting for the check to finish…";
+const saidText = () => (versionsNote.busy && state.checking ? WAITING : versionsNote.message);
 
 function versionsCard(id, title, body, buttons = "") {
   return `<section class="card versions-card" aria-labelledby="${id}"><div class="versions-text"><h2 id="${id}">${title}</h2>${body}</div>
@@ -340,7 +355,8 @@ function githubCard(v) {
   return versionsCard("v-github", "On GitHub", `<span class="github-line versions-line">${esc([news, unsent].filter(Boolean).join(" ") || (onChange(v) ? "Nothing new from others." : "Nothing new to bring or to send."))}</span>
     ${rest.rest ? `<span class="incoming">${esc(rest.rest)}</span>` : ""}`,
     (rest.rest && !rest.both ? seeChanges("incoming", v.incoming, "See it") : "") + actButton("update", "Update", v.behind)
-      + (onChange(v) ? "" : actButton("send", "Send to GitHub", v.ahead && !v.behind))
+      + (onChange(v) || (v.upstream && !v.ahead) ? "" : actButton("send", "Send to GitHub", v.ahead && !v.behind))
+      + (v.github ? actButton("open-github", "Open on GitHub") : "")
       + (v.github && v.checks === false && !onChange(v) ? actButton("checks", "Check it on GitHub too") : ""));
 }
 
@@ -383,7 +399,7 @@ const bothSaid = () => !!(bothText() && versionsNote && versionsNote.at === view
 function bothBanner() {
   const v = versionsInfo(), both = bothText();
   if (!both) return "";
-  const said = bothSaid() ? `<span class="both-said" role="status">${esc(versionsNote.message)}</span>` : "";
+  const said = bothSaid() ? `<span class="both-said" role="status">${esc(saidText())}</span>` : "";
   return `<section class="both" aria-label="Changed on both sides"><p role="status">${esc(both)}</p>
     ${seeChanges("incoming", v.incoming, "See it")}
     <button type="button" class="pill" data-act="update" ${versionsBusy ? "disabled" : ""}>Update</button>${said}</section>`;
@@ -414,8 +430,8 @@ function changeDialog() {
     <label class="field"><span>What is the change?</span>
       <input id="change-name" value="${esc(naming.name || "")}" placeholder="e.g. Move the USB connector"></label>
     ${naming.error ? `<p class="said bad" role="alert">${esc(naming.error)}</p>` : ""}
-    <div class="modal-buttons"><button type="button" class="pill" data-act="change-cancel">Cancel</button>
-      <button type="button" class="pill primary" data-act="change-go">Start the change</button></div>
+    <div class="modal-buttons"><button type="button" class="pill" data-act="change-cancel" ${naming.busy ? "disabled" : ""}>Cancel</button>
+      <button type="button" class="pill primary" data-act="change-go" ${naming.busy ? "disabled" : ""}>${naming.busy ? (state.checking ? WAITING : "Starting…") : "Start the change"}</button></div>
   </div></div>`;
 }
 
@@ -436,7 +452,7 @@ function githubDialog() {
       <span>Check the board on GitHub too, each time you send it: errors, parts, prices and the files for the factory</span></label>
     ${joining.error ? `<p class="said bad" role="alert">${esc(joining.error)}</p>` : ""}
     <div class="modal-buttons"><button type="button" class="pill" data-act="github-cancel" ${busy}>Cancel</button>
-      <button type="button" class="pill primary" data-act="github-go" ${busy}>${joining.busy ? "Sending…" : "Put it on GitHub"}</button></div>
+      <button type="button" class="pill primary" data-act="github-go" ${busy}>${joining.busy ? (state.checking ? WAITING : "Sending…") : "Put it on GitHub"}</button></div>
     ${joining.busy ? `<p class="muted" role="status">If GitHub asks you to sign in, a window or your browser opens.</p>` : ""}
   </div></div>`;
 }
@@ -469,7 +485,7 @@ function conflictDialog() {
 async function versionAct(name, args) {
   closing = null;
   versionsBusy = true;
-  say(true, { send_review: "Sending…", update_project: "Updating…", back_to_main: "Switching…" }[name] || "Working…");
+  say(true, { send_review: "Sending…", update_project: "Updating…", back_to_main: "Switching…" }[name] || "Working…", true);
   render();
   try {
     const r = await core.invoke(name, args || {});
@@ -531,9 +547,9 @@ function saveDialog() {
       <label class="field"><span>Your name</span><input id="save-name" value="${esc(saving.name || "")}" autocomplete="name"></label>
       <label class="field"><span>Your e-mail</span><input id="save-email" type="email" value="${esc(saving.email || "")}" autocomplete="email"></label>` : ""}
     ${saving.error ? `<p class="said bad" role="alert">${esc(saving.error)}</p>` : ""}
-    <div class="modal-buttons"><button type="button" class="pill" data-act="save-cancel">Cancel</button>
+    <div class="modal-buttons"><button type="button" class="pill" data-act="save-cancel" ${saving.busy ? "disabled" : ""}>Cancel</button>
       <button type="button" class="pill primary" data-act="save-go" ${saving.busy ? "disabled" : ""}>
-        ${saving.busy ? "Saving…" : first ? "Start keeping versions" : "Save version"}</button></div>
+        ${saving.busy ? (state.checking && !first ? WAITING : "Saving…") : first ? "Start keeping versions" : "Save version"}</button></div>
   </div></div>`;
 }
 
@@ -840,7 +856,7 @@ function statusMain(s) {
 // Every render makes the page again, and a check ends every time KiCad saves: without this,
 // whoever moves with the keyboard would be sent back to the start each time.
 
-const MARKS = ["data-act", "data-view", "data-theme", "data-id", "data-g", "data-place", "data-side", "data-see", "name", "value"];
+const MARKS = ["data-act", "data-view", "data-theme", "data-id", "data-g", "data-place", "data-side", "data-see", "data-offered", "name", "value"];
 let lastFocus = null; // where the keyboard was, while its button is disabled or gone
 let dialogFrom = null; // what opened the dialog, to go back to it
 
@@ -918,26 +934,43 @@ function render() {
   if (joining) readJoining();
   const here = whereFocus(root), dialogBefore = dialogName(root);
   root.innerHTML = state.project ? project() + saveDialog() + changeDialog() + githubDialog() + (closeDialog() || conflictDialog()) : welcome();
-  for (const el of root.querySelectorAll(".nav, .main")) el.inert = !!dialogName(root); // under a dialog, not reachable
+  if (offered) root.innerHTML += offeredDialog();
+  for (const el of root.querySelectorAll(".nav, .main, .welcome")) el.inert = !!dialogName(root); // under a dialog, not reachable
   putFocus(root, here, dialogBefore);
   if (view === "parts") applyParts();
 }
 
 // --- actions --------------------------------------------------------------------------------
 
-async function chooseProject() {
+async function chooseProject(index) { // of the ones offered, else in the system's dialog
   chooseNote = "";
+  offered = null;
   try {
     const before = state.project && state.project.dir;
-    state = await core.invoke("choose_project", {});
+    state = await (index === undefined ? core.invoke("choose_project", {}) : core.invoke("choose_offered", { index }));
     if (state.project && state.project.dir !== before) { // nothing said about the other project stays
       notice = null; orderNote = ""; versionsNote = null; partsNote = null; partsPinned = null; partsHover = null; partsFilter = "";
       board = null; boardFor = undefined;
     }
   } catch (e) {
-    chooseNote = String(e && e.message ? e.message : e);
+    const text = String(e && e.message ? e.message : e);
+    if (text.startsWith("several:")) offered = JSON.parse(text.slice("several:".length));
+    else chooseNote = text;
   }
   render();
+}
+
+function offeredDialog() {
+  if (!offered) return "";
+  const alike = new Set(offered.projects.map((p) => p.name)).size < offered.projects.length;
+  return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="offered-title"><div class="modal-card">
+    <h2 id="offered-title">Which project?</h2>
+    <p class="muted">There are ${words(offered.projects.length)} in "${esc(offered.folder)}".</p>
+    <ul class="offered">${offered.projects.map((p, i) => `<li><button type="button" data-offered="${i}"><strong>${esc(alike ? p.folder : p.name)}</strong>
+      <span class="muted">${esc(alike ? p.name : p.folder)}</span></button></li>`).join("")}</ul>
+    <div class="modal-buttons"><button type="button" class="pill" data-act="offered-cancel">Cancel</button>
+      <button type="button" class="pill" data-act="choose">Another folder</button></div>
+  </div></div>`;
 }
 
 async function act(name, args) {
@@ -958,6 +991,9 @@ document.addEventListener("click", (ev) => {
     render();
     act("set_theme", { theme: el.dataset.theme });
   } else if (el.dataset.see) openChanges(el.dataset.see, el.dataset.who);
+  else if (el.dataset.offered) chooseProject(+el.dataset.offered);
+  else if (el.dataset.act === "offered-cancel") { offered = null; render(); }
+  else if (el.dataset.act === "open-github") versionAct("open_github");
   else if (el.dataset.act === "choose") chooseProject();
   else if (el.dataset.act === "check") act("check_now");
   else if (el.dataset.view) {
@@ -1079,6 +1115,8 @@ async function showInKiCad(id) {
 
 async function changeGo() {
   const name = document.getElementById("change-name").value;
+  naming = { name, busy: true };
+  render();
   try {
     const r = await core.invoke("new_change", { name });
     naming = null;
@@ -1125,6 +1163,12 @@ document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && joining && !joining.busy) { joining = null; render(); }
   // preventDefault: the dialog closes, the focus goes back to the button that opened it, and this same Enter would press it
   if (ev.key === "Enter" && joining && !joining.busy && ev.target.id === "github-address") { ev.preventDefault(); githubGo(); }
-  if (ev.key === "Escape" && (saving || naming || closing)) { saving = null; naming = null; closing = null; render(); }
-  if (ev.key === "Enter" && naming && ev.target.id === "change-name") { ev.preventDefault(); changeGo(); }
+  if (ev.key === "Escape" && (saving || naming || closing || offered) && !(saving || naming || {}).busy) {
+    saving = null; naming = null; closing = null; offered = null;
+    render();
+  }
+  // in the note, Enter is a new line and Ctrl+Enter saves
+  if (ev.key === "Enter" && saving && !saving.busy && (["save-name", "save-email"].includes(ev.target.id)
+      || (ev.target.id === "save-message" && (ev.ctrlKey || ev.metaKey)))) { ev.preventDefault(); saveGo(); }
+  if (ev.key === "Enter" && naming && !naming.busy && ev.target.id === "change-name") { ev.preventDefault(); changeGo(); }
 });

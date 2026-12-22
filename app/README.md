@@ -49,10 +49,14 @@ other: removed in red, added in green, the same in grey, for each schematic shee
 board layer that changed, with zoom and "Next place". Also what others sent before an
 Update, and both sides before keeping one (`kicad_hub.py changes`, `ui/changes.js`).
 
+Whatever touches the versions waits for the check under way instead of asking to try again,
+and each check starts by bringing the versions up to date (`kicad_hub.py versions`, a second,
+no KiCad): the page never contradicts for twenty seconds what the user has just done.
+
 **Prepare the order** runs the slow steps (`kicad_hub.py run --skip portal`: datasheet
 links, prices and stock, the fab package, requirements, report; about three minutes on a
-large board) and shows the cost per board for each batch, the parts short on stock, the
-fab package and what to check before ordering (`.kicad-hub/order.json`).
+large board) and shows the cost per board for each batch, the parts no shop has, the parts
+short on stock, the fab package and what to check before ordering (`.kicad-hub/order.json`).
 
 **Show in KiCad** selects a row's items on the board open in KiCad and zooms to them
 (`python/show_in_kicad.py`, with kicad-python, which the installer bundles). KiCad must

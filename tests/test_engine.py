@@ -5,7 +5,9 @@ import io
 import json
 import os
 import re
+import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -1058,6 +1060,60 @@ class RunTest(EngineCase):
             self.assertEqual(code, 1)
             self.assertIn(message, err)
             self.assertFalse(os.path.exists(".kicad-hub/reports/erc.json"))
+
+
+class VersionsTest(unittest.TestCase):
+    """`versions`: those of the last check's status.json, brought up to date without KiCad."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        for ext in ("kicad_pro", "kicad_sch", "kicad_pcb"):
+            self.write(f"luz.{ext}", "{}")
+        self.write(".gitignore", ".kicad-hub/\n")
+
+    def write(self, path, text):
+        path = os.path.join(self.dir, path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def git(self, *args):
+        subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@b", *args], cwd=self.dir, check=True,
+                       capture_output=True)
+
+    def versions(self):
+        script = kicad_hub.__file__
+        subprocess.run([sys.executable, script, "versions", "--out", ".kicad-hub", "--project-dir", "."],
+                       cwd=self.dir, check=True, capture_output=True)
+        path = os.path.join(self.dir, ".kicad-hub", "status.json")
+        if not os.path.isfile(path):
+            return None
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_what_was_just_done_is_there_at_once(self):
+        self.assertIsNone(self.versions())  # no check yet: nothing to bring up to date
+        old = {"project": "luz", "headline": "All clear.", "checked_at": "then", "items": [],
+               "versions": {"git": True, "repo": False, "bom": {"added": ["R1"], "removed": [], "changed": []}}}
+        self.write(".kicad-hub/status.json", json.dumps(old))
+        self.git("init", "-q", "-b", "main")
+        self.git("add", ".")
+        self.git("commit", "-qm", "First version")
+        s = self.versions()
+        self.assertEqual((s["headline"], s["checked_at"]), ("All clear.", "then"))  # the check's own, as it was
+        self.assertEqual((s["versions"]["repo"], s["versions"]["head_message"], s["versions"]["changed"]),
+                         (True, "First version", []))
+        self.assertIsNone(s["versions"]["bom"])  # compared with another version
+        self.git("checkout", "-q", "-b", "usb")
+        self.write("luz.kicad_pcb", "{ }")
+        s = self.versions()
+        self.assertEqual((s["branch"], s["versions"]["branch"]), ("usb", "usb"))
+        self.assertEqual([f["path"] for f in s["versions"]["changed"]], ["luz.kicad_pcb"])
+
+    def test_the_status_of_another_project_is_left_alone(self):
+        self.write(".kicad-hub/status.json", json.dumps({"project": "other", "versions": {"git": True}}))
+        self.assertEqual(self.versions(), {"project": "other", "versions": {"git": True}})
 
 
 class ServeTest(unittest.TestCase):

@@ -89,6 +89,8 @@ struct Inner {
     ordering: Option<String>,
     /// Why the last Prepare the order stopped, until the next one.
     order_problem: Option<String>,
+    /// The projects found in the folder last chosen, when it holds several.
+    offered: Vec<PathBuf>,
 }
 
 type Shared = Arc<Mutex<Inner>>;
@@ -235,6 +237,14 @@ fn projects_in(dir: &Path, depth: usize) -> std::io::Result<Vec<PathBuf>> {
     Ok(pros)
 }
 
+/// The projects of a folder that holds several, each in its own folder, to choose from.
+fn several(dir: &Path) -> Vec<PathBuf> {
+    let pros = projects_in(dir, 4).unwrap_or_default();
+    let mut folders: Vec<PathBuf> = pros.iter().filter_map(|p| p.parent().map(Path::to_path_buf)).collect();
+    folders.dedup(); // sorted already
+    if folders.len() == pros.len() && pros.len() > 1 { pros } else { vec![] }
+}
+
 /// The project of a folder the user picked: the one in it, or the only one below it.
 fn resolve(dir: &Path) -> Result<Project, String> {
     let mut pros = projects_in(dir, 4).map_err(|e| format!("Can't open {}: {e}", plain(dir)))?;
@@ -356,11 +366,10 @@ fn ticker(app: AppHandle, shared: Shared) {
     thread::spawn(move || loop {
         thread::sleep(Duration::from_millis(300));
         let due = {
-            let mut i = shared.lock().unwrap();
+            let i = shared.lock().unwrap();
             match i.changed_at {
                 Some(t) if !i.checking && i.ordering.is_none() && i.project.is_some() && t.elapsed() >= SETTLE => {
-                    i.changed_at = None;
-                    true
+                    true // check() clears it as it starts: nothing looks settled in between
                 }
                 _ => false,
             }
@@ -437,6 +446,9 @@ fn check(app: &AppHandle, shared: &Shared) {
         match i.project.clone() {
             Some(p) => {
                 i.checking = true;
+                if i.changed_at.map_or(false, |t| t.elapsed() >= SETTLE) {
+                    i.changed_at = None;
+                }
                 p
             }
             None => return,
@@ -448,10 +460,19 @@ fn check(app: &AppHandle, shared: &Shared) {
     thread::spawn(move || {
         let out = Path::new(&project.work).join(OUT);
         let _ = fs::create_dir_all(&out);
+        let ask = |what: &str| {
+            let mut cmd = Command::new(&python);
+            cmd.arg(&engine).args([what, "--out", OUT, "--project-dir"]).arg(&project.rel);
+            cmd.current_dir(&project.work).env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8").stdin(Stdio::null());
+            cmd
+        };
+        if out.join("status.json").is_file() {
+            // the versions first, in a second: what was just saved or started is seen at once
+            let _ = quiet(ask("versions").stdout(Stdio::null()).stderr(Stdio::null())).status();
+            push(&app, &shared);
+        }
         let log = fs::File::create(out.join("app.log"));
-        let mut cmd = Command::new(&python);
-        cmd.arg(&engine).args(["status", "--out", OUT, "--project-dir"]).arg(&project.rel);
-        cmd.current_dir(&project.work).env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8").stdin(Stdio::null());
+        let mut cmd = ask("status");
         if let Ok(log) = log {
             if let Ok(err) = log.try_clone() {
                 cmd.stdout(log).stderr(err);
@@ -614,7 +635,37 @@ async fn choose_project(app: AppHandle, shared: State<'_, Shared>) -> Result<Vie
     let Some(folder) = picked else { return Ok(view(&shared.lock().unwrap())) }; // cancelled
     let dir = folder.into_path().map_err(|e| e.to_string())?;
     let shared: Shared = shared.inner().clone();
+    let pros = several(&dir);
+    if !pros.is_empty() {
+        let said = offer(&dir, &pros);
+        shared.lock().unwrap().offered = pros;
+        return Err(said);
+    }
     open_project(&app, &shared, &dir)?; // a wrong folder: said beside the button, the open project stays
+    let v = view(&shared.lock().unwrap());
+    Ok(v)
+}
+
+/// The answer when a folder holds several projects: the page shows them to choose one.
+fn offer(dir: &Path, pros: &[PathBuf]) -> String {
+    let list: Vec<Value> = pros
+        .iter()
+        .map(|p| {
+            let folder = p.parent().unwrap_or(dir);
+            serde_json::json!({"name": p.file_stem().unwrap_or_default().to_string_lossy(),
+                               "folder": plain(folder.strip_prefix(dir).unwrap_or(folder))})
+        })
+        .collect();
+    let name = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| plain(dir));
+    format!("several:{}", serde_json::json!({"folder": name, "projects": list}))
+}
+
+/// One of the projects last offered, by its place in the list: the page never names a path.
+#[tauri::command]
+async fn choose_offered(app: AppHandle, shared: State<'_, Shared>, index: usize) -> Result<View, String> {
+    let shared: Shared = shared.inner().clone();
+    let pro = shared.lock().unwrap().offered.get(index).cloned().ok_or("Choose the folder again.")?;
+    open_project(&app, &shared, pro.parent().unwrap_or(&pro))?;
     let v = view(&shared.lock().unwrap());
     Ok(v)
 }
@@ -652,13 +703,17 @@ fn identity(work: &Path, name: Option<String>, email: Option<String>) -> Result<
 }
 
 /// Save version: commit the files status.json lists as changed, with the user's sentence.
-fn save(project: &Project, message: &str, name: Option<String>, email: Option<String>) -> Result<(), String> {
-    let message = message.trim();
-    if message.is_empty() {
+fn ready_to_save(project: &Project, message: &str, name: Option<String>, email: Option<String>) -> Result<(), String> {
+    if message.trim().is_empty() {
         return Err("Say in a few words what you changed.".into());
     }
+    identity(Path::new(&project.work), name, email)
+}
+
+fn save(project: &Project, message: &str, name: Option<String>, email: Option<String>) -> Result<(), String> {
+    ready_to_save(project, message, name, email)?;
+    let message = message.trim();
     let work = Path::new(&project.work);
-    identity(work, name, email)?;
     let status = read_status(project).ok_or("Wait for the check to finish.")?;
     let paths: Vec<String> = status
         .pointer("/versions/changed")
@@ -708,13 +763,11 @@ async fn save_version(app: AppHandle, shared: State<'_, Shared>, message: String
                       email: Option<String>) -> Result<View, String> {
     let shared: Shared = shared.inner().clone();
     let project = shared.lock().unwrap().project.clone().ok_or("Choose a project first.")?;
-    {
-        let i = shared.lock().unwrap();
-        if i.checking || i.changed_at.is_some() {
-            return Err("Wait for the check to finish, then save.".into());
-        }
+    ready_to_save(&project, &message, name, email)?; // asked at once, not after the wait
+    if settled(&shared, false)?.dir != project.dir {
+        return Err("The project was changed meanwhile: nothing was saved.".into());
     }
-    save(&project, &message, name, email)?;
+    save(&project, &message, None, None)?;
     check(&app, &shared); // the list of changed files is now empty
     let v = view(&shared.lock().unwrap());
     Ok(v)
@@ -919,7 +972,7 @@ fn put_on_github(project: &Project, url: &str, checks: bool) -> Result<String, S
         return Err(connect_error(&e));
     }
     Ok(if added {
-        "It's on GitHub. The first check there takes about five minutes: see it in the repository's Actions tab.".into()
+        "It's on GitHub. The first check there takes about five minutes: press Open on GitHub and see its Actions tab.".into()
     } else {
         "It's on GitHub.".into()
     })
@@ -1189,16 +1242,32 @@ fn open_url(url: &str) -> Result<(), String> {
 }
 
 /// Run one of the actions above on the open project, then check again (files, branch).
-async fn version_action(app: AppHandle, shared: Shared,
-                        f: impl FnOnce(&Project) -> Result<String, String>) -> Result<Shown, String> {
-    let project = {
-        let i = shared.lock().unwrap();
-        // changed_at: a save not checked yet, which the list of changed files doesn't have
-        if i.checking || i.ordering.is_some() || i.changed_at.is_some() {
+/// Wait for the check under way (some twenty seconds) and the one a save has just called for,
+/// instead of sending the user back to try again: the list of changed files is the check's,
+/// and both use .kicad-hub-base. `order`: Prepare the order, which takes minutes, is refused.
+fn settled(shared: &Shared, order: bool) -> Result<Project, String> {
+    let start = Instant::now();
+    loop {
+        {
+            let i = shared.lock().unwrap();
+            let busy = i.checking || i.changed_at.is_some();
+            if i.ordering.is_some() && (order || busy) {
+                return Err("The order is being prepared: try again when it ends.".into());
+            }
+            if !busy {
+                return i.project.clone().ok_or("Choose a project first.".into());
+            }
+        }
+        if start.elapsed() > Duration::from_secs(180) {
             return Err("Wait for the check to finish, then try again.".into());
         }
-        i.project.clone().ok_or("Choose a project first.")?
-    };
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+async fn version_action(app: AppHandle, shared: Shared,
+                        f: impl FnOnce(&Project) -> Result<String, String>) -> Result<Shown, String> {
+    let project = settled(&shared, true)?;
     let message = f(&project)?;
     check(&app, &shared);
     Ok(Shown { ok: true, message })
@@ -1308,6 +1377,17 @@ fn open_review(shared: State<Shared>) -> Result<(), String> {
         return Err("This project is not on GitHub.".into());
     }
     open_url(&format!("{github}/pulls?q=is%3Apr+is%3Aopen+head%3A{}", text(&v, "branch")))
+}
+
+/// The project's page on GitHub.
+#[tauri::command]
+fn open_github(shared: State<Shared>) -> Result<(), String> {
+    let project = shared.lock().unwrap().project.clone().ok_or("Choose a project first.")?;
+    let github = text(&versions_of(&project), "github");
+    if github.is_empty() {
+        return Err("This project is not on GitHub.".into());
+    }
+    open_url(&github)
 }
 
 #[tauri::command]
@@ -1468,7 +1548,7 @@ fn main() {
             listener(handle, shared.clone());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_state, choose_project, check_now, prepare_order, open_package, save_version,
+        .invoke_handler(tauri::generate_handler![get_state, choose_project, choose_offered, open_github, check_now, prepare_order, open_package, save_version,
                                                  keep_versions, new_change, send_review, update_project,
                                                  keep_sides, back_to_main, new_repository, connect_github, add_checks, open_review, get_board, see_changes, show_footprints,
                                                  set_theme,
@@ -1933,7 +2013,55 @@ mod tests {
         assert_eq!(p.name, "riego");
         fs::write(tmp.join("other.kicad_pro"), "{}").unwrap();
         assert!(resolve(&tmp).unwrap_err().contains("more than one"));
+        assert!(several(&tmp).is_empty()); // in one folder: nothing to choose by folder
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_folder_with_several_projects_offers_them() {
+        let dir = tmp("several");
+        for name in ["Luz de noche", "Riego/base"] {
+            fs::create_dir_all(dir.join(name)).unwrap();
+            fs::write(dir.join(name).join("board.kicad_pro"), "{}").unwrap();
+        }
+        let pros = several(&dir);
+        assert_eq!(pros.len(), 2);
+        let said: Value = serde_json::from_str(offer(&dir, &pros).strip_prefix("several:").unwrap()).unwrap();
+        assert_eq!(said["folder"], dir.file_name().unwrap().to_string_lossy().to_string());
+        assert_eq!(said["projects"][0], serde_json::json!({"name": "board", "folder": "Luz de noche"}));
+        assert!(several(&dir.join("Riego")).is_empty()); // just one: opened
+        assert_eq!(resolve(pros[1].parent().unwrap()).unwrap().name, "board");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_action_waits_for_the_check() {
+        let shared: Shared = Arc::new(Mutex::new(Inner::default()));
+        assert!(settled(&shared, true).unwrap_err().contains("Choose a project"));
+        let dir = tmp("settled");
+        fs::write(dir.join("riego.kicad_pro"), "{}").unwrap();
+        {
+            let mut i = shared.lock().unwrap();
+            i.project = Some(resolve(&dir).unwrap());
+            i.checking = true;
+            i.changed_at = Some(Instant::now());
+        }
+        let other = shared.clone();
+        let check = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            other.lock().unwrap().checking = false; // the check ends, but a save is waiting for its own
+            thread::sleep(Duration::from_millis(200));
+            other.lock().unwrap().changed_at = None;
+        });
+        let start = Instant::now();
+        assert_eq!(settled(&shared, true).unwrap().name, "riego");
+        assert!(start.elapsed() >= Duration::from_millis(400));
+        check.join().unwrap();
+        // the order takes minutes: said, not waited for; but a version can be saved meanwhile
+        shared.lock().unwrap().ordering = Some("Starting".into());
+        assert!(settled(&shared, true).unwrap_err().contains("order"));
+        assert!(settled(&shared, false).is_ok());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

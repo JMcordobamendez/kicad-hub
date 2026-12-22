@@ -198,6 +198,9 @@ h1, h2 { font-family: var(--display); font-weight: 700; margin: 0; }
 .versions .pill.strong { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
 .incoming { font-size: 14px; }
 /* --- See what changed: over everything, on paper in every theme */
+/* Over the page: it comes and goes without moving a button from under the pointer */
+.versions-said.good { position: fixed; margin: 0; pointer-events: none; z-index: 15; left: 50%; bottom: 24px; transform: translateX(-50%); width: max-content;
+  max-width: min(560px, calc(100vw - 32px)); border: 2px solid var(--ok); box-shadow: 0 8px 24px rgb(0 0 0 / 25%); }
 .changes { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--ground); }
 .changes-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 16px 24px; }
 .changes-head h2 { font-size: 24px; letter-spacing: -0.02em; }
@@ -232,6 +235,7 @@ h1, h2 { font-family: var(--display); font-weight: 700; margin: 0; }
 .sheet.pcb .same { color: #cfd6d1; }
 .sheet .gone { color: #d3322a; }
 .sheet .new { color: #0b8f4b; }
+.ring { fill: none; stroke: currentColor; stroke-width: 2px; vector-effect: non-scaling-stroke; }
 .sheet .places { fill: none; stroke: #e2a52b; }
 .sheet[data-show="before"] .new, .sheet[data-show="after"] .gone, .sheet:not([data-show="both"]) .overlap { display: none; }
 .both { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 16px 20px; border-radius: 24px;
@@ -266,6 +270,9 @@ h1, h2 { font-family: var(--display); font-weight: 700; margin: 0; }
 .steps .pill { margin-top: 8px; }
 .tick { display: flex; gap: 10px; align-items: flex-start; min-height: 44px; cursor: pointer; }
 .tick input { flex: none; width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--mask); }
+.offered { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.offered button { width: 100%; min-height: 44px; padding: 10px 16px; border: 0; border-radius: 16px; background: var(--chip);
+  color: var(--ink); font: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; overflow-wrap: anywhere; }
 .modal-buttons { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
 .modal-buttons .pill.primary { min-height: 48px; font-size: 16px; }
 
@@ -335,6 +342,7 @@ h1, h2 { font-family: var(--display); font-weight: 700; margin: 0; }
   display: flex; flex-direction: column; gap: 18px;
 }
 .welcome-card h1 { font-size: 38px; line-height: 1.05; letter-spacing: -0.03em; }
+.welcome-card .brand { padding: 0; }
 .welcome-card p { margin: 0; color: var(--on-mask-muted); }
 .welcome-card .pill.primary { align-self: flex-start; background: var(--pad); color: var(--on-pad); }
 .welcome-card .swatch { color: var(--on-mask); }

@@ -705,9 +705,17 @@ def datasheet_rows(head, found, index, optional=DATASHEET_OPTIONAL, links=None):
                         "Their Datasheet field is empty in the schematic.", missing, fps=[fp(r) for r in missing],
                         n=len(missing)))
     else:
+        alike = {}  # the same part several times is one datasheet to find
         for ref in missing:
-            rows.append(row("datasheets", "no_datasheet", False, f"{ref} ({_value(head[ref])}) has no datasheet",
-                            "The Datasheet field is empty in the schematic.", [ref], fps=[fp(ref)]))
+            r = head[ref]
+            alike.setdefault((_value(r), (r.get("Footprint") or "").strip()), []).append(ref)
+        for (value, _), refs in alike.items():
+            one = len(refs) == 1
+            names = refs[0] if one else f"{', '.join(refs[:-1])} and {refs[-1]}"
+            rows.append(row("datasheets", "no_datasheet", False,
+                            f"{names} ({value}) {'has' if one else 'have'} no datasheet",
+                            f"{'The' if one else 'Their'} Datasheet field is empty in the schematic.",
+                            refs, fps=[fp(r) for r in refs], n=len(refs)))
     for ref, why in broken:
         rows.append(row("datasheets", "broken_datasheet", False, f"The datasheet of {ref} can't be opened",
                         f"{why[0].upper() + why[1:]}.", [ref], fps=[fp(ref)]))
@@ -837,7 +845,8 @@ def _note(area, rows):
         refs = [ref for r in missing for ref in r["refs"]]
         if len(refs) == 1 and len(rows) == 1:
             return f"{refs[0]} is missing one"
-        return f"{len(refs)} missing" + (f", {n - len(missing)} broken" if n > len(missing) else "")
+        lacking = f"missing for {len(refs)} parts" if len(refs) > len(missing) else f"{len(refs)} missing"
+        return lacking + (f", {n - len(missing)} broken" if n > len(missing) else "")
     if area == "sync":
         return f"{n} {plural(n, 'difference')} with the schematic"
     errors = sum(1 for r in rows if r["blocking"])

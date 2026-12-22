@@ -86,10 +86,13 @@ class CompareTest(unittest.TestCase):
         self.assertIn('<circle class="s" cx="50" cy="50" r="2" stroke-width="0.2"/>', page["new"])
         self.assertEqual(len(page["areas"]), 2)          # the track in one place, not one at each end
 
-    def test_twice_the_same_piece_is_not_once(self):
-        page = changes.compare(svg(TRACK + TRACK), svg(TRACK))
-        self.assertTrue(page["gone"] and page["same"])
-        self.assertEqual(page["new"], "")
+    def test_a_piece_drawn_twice_is_not_a_change(self):
+        # KiCad 10 draws a symbol twice, one over the other, in one version and not in the next:
+        # frames appeared around texts nobody had touched
+        self.assertIsNone(changes.compare(svg(TRACK + TRACK), svg(TRACK)))
+        page = changes.compare(svg(TRACK), svg(TRACK + OTHER + TRACK + OTHER))
+        self.assertEqual((page["gone"], len(page["areas"])), ("", 1))
+        self.assertEqual(page["new"].count("M 10.0000 10.0000") + page["new"].count("M 10.0000 20.0000"), 1)
 
     def test_a_zone_counts_only_where_it_differs(self):
         page = changes.compare(svg(ZONE.format("")), svg(ZONE.format("50,5 \n")))

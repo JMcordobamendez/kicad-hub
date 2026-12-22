@@ -205,6 +205,15 @@ class PartsTest(Project):
         self.assertEqual(notes["parts"], "4 fitted · 2 to tidy")
         self.assertEqual(notes["datasheets"], "D3 is missing one")
 
+    def test_the_same_part_without_a_datasheet_is_one_row(self):
+        self.bom("Reference,Value,Footprint,Datasheet,DNP,MPN,LCSC\n"
+                 "D1,White,LED,,,L1,\nD2,White,LED,,,L1,\nD3,White,LED,,,L1,\nD4,Red,LED,,,L2,\n")
+        s = self.build()
+        self.assertEqual([r["title"] for r in s["items"]],
+                         ["D1, D2 and D3 (White) have no datasheet", "D4 (Red) has no datasheet"])
+        self.assertEqual(s["items"][0]["refs"], ["D1", "D2", "D3"])
+        self.assertEqual({i["id"]: i["note"] for i in s["indicators"]}["datasheets"], "missing for 4 parts")
+
     def test_a_datasheet_found_in_the_folder_counts(self):
         self.bom("Reference,Value,Footprint,Datasheet,DNP,MPN,LCSC\nD3,LED,LED,,,L1,\n")
         found = {"D3": {"source": "folder", "status": "ok"}}

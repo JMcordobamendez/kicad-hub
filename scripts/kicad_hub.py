@@ -1311,13 +1311,38 @@ def cmd_status(args):
     return 0
 
 
-def _stamp(result, started):
+def cmd_versions(args):
+    """Only the versions of the last check's <out>/status.json, made again: a second instead of
+    the check's twenty. The app asks for it before each check, so that a version just saved or
+    a change just started is not contradicted by the page until the check ends."""
+    out_file = f"{args.out}/{STATUS_FILE}"
+    result = plain.load_json(out_file)
+    if not isinstance(result, dict) or not result.get("versions"):
+        return 0  # nothing to bring up to date: the check writes it all
+    folder, name, _, _ = detect.detect(args.project_dir.strip(), ".", [args.out])
+    if result.get("project") != name:
+        return 0
+    # what the parts were compared with: the same design and the same version, or nothing
+    same = result.get("design") == plain.design_id(folder) and \
+        result["versions"].get("head") == _git_out("rev-parse", "HEAD")[:7]
+    result["versions"] = versions(name, f"{args.out}/{QUICK_DIR}", folder)
+    if not same:
+        result["versions"]["bom"] = None
+    result.update(_commit())
+    write_json(out_file, result)
+    return 0
+
+
+def _commit():
     head = _git_out("rev-parse", "HEAD")
     branch = _git_out("rev-parse", "--abbrev-ref", "HEAD") if head else ""
+    return {"commit": head[:7], "branch": "" if branch == "HEAD" else branch,
+            "changed": bool(head and _git_out("status", "--porcelain"))}
+
+
+def _stamp(result, started):
     checked = datetime.datetime.now().astimezone().isoformat(timespec="seconds")  # 2026-11-25T18:49:02+01:00
-    result.update(checked_at=checked, seconds=round(time.monotonic() - started, 1),
-                  commit=head[:7], branch="" if branch == "HEAD" else branch,
-                  changed=bool(head and _git_out("status", "--porcelain")))
+    result.update(_commit(), checked_at=checked, seconds=round(time.monotonic() - started, 1))
 
 
 def write_json(path, data):
@@ -1591,6 +1616,9 @@ def main(argv=None):
     t.add_argument("--dirs", default="", help="extra folders with datasheet files, comma-separated")
     t.add_argument("--tmp", default="", help="folder for temporary copies (default: the system's)")
     t.set_defaults(func=cmd_status)
+    u = sub.add_parser("versions", help="only the versions of <out>/status.json, made again (no KiCad)")
+    add_common(u)
+    u.set_defaults(func=cmd_versions)
     w = sub.add_parser("changes", help="what changed in the schematic and the board, drawn, in <out>/changes.json")
     w.add_argument("what", nargs="?", default="saved", choices=("saved", "incoming", "conflict"),
                    help="saved: since the last version (commit) | incoming: by others, on GitHub | conflict: both "

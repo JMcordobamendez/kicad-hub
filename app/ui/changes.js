@@ -55,6 +55,10 @@ function around([x, y, w, h], page) {
   return [x + w / 2 - nw / 2, y + h / 2 - nh / 2, nw, nh];
 }
 
+/** The vias and round pads, drawn again as a ring over the rest: one more on a copper zone
+    is copper over copper, and its frame looked empty. */
+const rounds = (drawing) => (drawing.match(/<circle class="f"[^>]*>/g) || []).join("").replace(/class="f"/g, 'class="ring"');
+
 function changesDrawing(page) {
   const [x, y, w, h] = page.box;
   const line = Math.max(w, h) / 1400;
@@ -66,6 +70,7 @@ function changesDrawing(page) {
     <g class="new"><g id="ch-new">${page.new}</g></g>
     <g class="same overlap" mask="url(#ch-mask)"><use href="#ch-new"/></g>
     <g class="same">${page.same}</g>
+    ${page.kind === "pcb" ? `<g class="gone rings">${rounds(page.gone)}</g><g class="new rings">${rounds(page.new)}</g>` : ""}
     <g class="places" stroke-width="${line * 1.5}">${page.areas.map((a) =>
       `<rect x="${a[0]}" y="${a[1]}" width="${a[2]}" height="${a[3]}" rx="${line * 4}"/>`).join("")}</g>
   </svg>`;
