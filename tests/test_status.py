@@ -327,6 +327,39 @@ class StatusCommandTest(EngineCase):
         self.assertEqual([f["path"] for f in v["changed"]], ["hw/board.kicad_sch", "lib/shared.pretty/R.kicad_mod"])
         self.assertEqual(v["others"], 3)
 
+    def test_who_changed_what_on_github(self):
+        self.put("hw/power.kicad_sch", "R9 1k\n")
+        self.put("hw/board.kicad_pro", "{}\n")
+        self.start_repository()
+        self.git("clone", "-q", "--bare", ".", ".kicad-hub/github.git")
+        self.git("remote", "add", "origin", os.path.abspath(".kicad-hub/github.git"))
+        self.git("switch", "-q", "-c", "theirs")
+        self.put("hw/board.kicad_sch", "R1 47k\n")
+        self.put("hw/board.kicad_pro", '{"a": 1}\n')
+        self.git("commit", "-q", "-am", "a", "--author", "Ana <ana@example.com>")
+        self.put("hw/power.kicad_sch", "R9 2k\n")
+        self.put("firmware/main.c", "int main;\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "b", "--author", "Luis Gómez <luis@example.com>")
+        self.git("push", "-q", "origin", "theirs:main")
+        self.git("switch", "-q", "main")
+        self.git("fetch", "-q", "origin")
+        self.git("switch", "-q", "-c", "my-change")                         # never sent: main has the news
+        self.put("hw/board.kicad_sch", "R1 22k\n")                          # unsaved, and Ana's too
+        self.put("hw/board.kicad_pro", '{"b": 1}\n')                        # both, but text
+        v = kicad_hub.versions("board", ".", "hw")
+        self.assertEqual(v["behind"], 2)
+        self.assertEqual([(f["path"], f["who"], f["both"]) for f in v["incoming"]],
+                         [("hw/board.kicad_pro", ["Ana"], False), ("hw/board.kicad_sch", ["Ana"], True),
+                          ("hw/power.kicad_sch", ["Luis Gómez"], False)])
+        self.assertEqual(v["incoming"][2]["what"], "Schematic, power sheet")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "mine")                              # saved: the same
+        self.assertTrue(kicad_hub.versions("board", ".", "hw")["incoming"][1]["both"])
+        self.git("merge", "-q", "-X", "ours", "--no-edit", "origin/main")
+        v = kicad_hub.versions("board", ".", "hw")
+        self.assertEqual((v["behind"], v["incoming"]), (0, []))
+
     def test_a_project_at_the_top_has_the_whole_repository(self):
         self.start_repository()
         self.put("firmware/main.c", "int main;\n")

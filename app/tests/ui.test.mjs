@@ -326,10 +326,16 @@ await test("on main without GitHub: no review buttons; with files changed on bot
   assert.deepEqual(await page.$$eval(".versions-buttons .pill", (e) => e.map((b) => b.textContent)), ["Start a change"]);
   await page.close();
   status.versions = { ...status.versions, remote: true, behind: 3,
+                      incoming: [{ path: "hw/riego.kicad_pcb", what: "Board", who: ["Ana"], both: true }],
                       conflicts: [{ path: "hw/riego.kicad_pcb", what: "Board" }, { path: "hw/Power.kicad_sch", what: "Schematic, Power sheet" }] };
   page = await open({ ...base, status });
   assert.match(await page.textContent(".where"), /3 new versions on GitHub: Update/);
   assert.match(await page.textContent(".modal-card h2"), /Changed on both sides/);
+  assert.ok(await page.isDisabled("[data-act='conflict-go']"));                 // nothing given up by default
+  await page.check("input[name='side-0'][value='mine']");
+  await page.evaluate((s) => window.pushState(s), { ...base, status });         // a new state keeps the choice
+  assert.ok(await page.isDisabled("[data-act='conflict-go']"));
+  assert.match(await page.textContent(".conflicts li:first-child"), /Keep Ana's/);
   await page.check("input[name='side-1'][value='theirs']");
   await page.click("[data-act='conflict-go']");
   assert.deepEqual((await page.evaluate(() => window.calls)).at(-1),
@@ -430,6 +436,7 @@ await test("files changed on both sides: the engine waits, the app asks, and doe
   const page = await open({ ...base, status: conflict });
   assert.equal(await page.textContent(".head .headline"), "Some files were changed on both sides.");
   assert.equal(await page.$(".problem"), null);                                 // a question, not a failure
+  await page.check("input[name='side-0'][value='theirs']");
   await page.click("[data-act='conflict-go']");
   await page.waitForSelector(".modal", { state: "detached" });                  // settled, though the check goes on
   await page.evaluate((s) => window.pushState(s), { ...base, status: conflict, checking: true });
@@ -475,6 +482,50 @@ await test("why the order stopped stays after the check that follows it", async 
   const page = await open({ ...base, order_problem: "Preparing the order stopped." });
   assert.match(await page.textContent(".order-card"), /Preparing the order stopped\./);
   assert.equal(await page.$(".problem"), null);
+  await page.close();
+});
+
+await test("who changed what on GitHub, and what both have changed", async () => {
+  const versions = { ...fixture("status-tidy.json").versions, git: true, repo: true, head: "744cb38", changed: [], branch: "main",
+    default: "main", remote: true, ahead: 0, behind: 3, conflicts: [], incoming: [
+      { path: "hw/riego.kicad_pcb", what: "Board", who: ["Ana", "Luis"], both: true },
+      { path: "hw/riego.kicad_pro", what: "Project settings", who: ["Ana"], both: false }] };
+  const page = await open({ ...base, status: { ...fixture("status-tidy.json"), versions } });
+  assert.match(await page.textContent(".both p"), /^Ana and Luis also changed the board on GitHub\. .*only one side will stay/);
+  assert.equal(await page.textContent(".incoming"), "Ana changed the project settings on GitHub.");
+  assert.ok(await page.$eval(".versions [data-act='update']", (b) => b.classList.contains("strong")));
+  if (shots) await page.screenshot({ path: join(shots, "incoming.png"), fullPage: true });
+  await page.evaluate(() => { window.VERSION_ERROR = "Save a version first, then Update."; });
+  await page.click(".both [data-act='update']");
+  await page.waitForSelector(".both-said");                                     // the answer beside the button
+  assert.equal(await page.textContent(".both-said"), "Save a version first, then Update.");
+  if (shots) await page.screenshot({ path: join(shots, "incoming-said.png") });
+  await page.setViewportSize({ width: 400, height: 860 });
+  assert.ok(await page.isVisible(".both [data-act='update']"));                 // also in the strip beside KiCad
+  if (shots) await page.screenshot({ path: join(shots, "incoming-side.png") });
+  await page.evaluate((s) => window.pushState(s), { ...base, status: { ...fixture("status-tidy.json"),
+    versions: { ...versions, incoming: [{ path: "a", what: "Board", who: ["You"], both: true }], changed: [{ path: "a", what: "Board" }] } } });
+  assert.match(await page.textContent(".both p"), /^You also changed the board from another computer.*so save a version and press Update/);
+  await page.close();
+});
+
+await test("KiCad has the files open: close it, try again, or go on after a crash", async () => {
+  const versions = { ...fixture("status-tidy.json").versions, git: true, repo: true, head: "744cb38", changed: [], branch: "main",
+                     default: "main", remote: true, ahead: 0, behind: 1, conflicts: [] };
+  const page = await open({ ...base, status: { ...fixture("status-tidy.json"), versions } });
+  await page.evaluate(() => { window.VERSION_ERROR = "kicad-open:board and the schematic"; });
+  await page.click("[data-act='update']");
+  await page.waitForSelector("#close-title");
+  assert.equal(await page.textContent("#close-title"), "Close the board and the schematic in KiCad first");
+  assert.equal(await page.$(".versions .said"), null);                          // asked, not an error
+  if (shots) await page.screenshot({ path: join(shots, "close-kicad.png") });
+  await page.click("[data-act='close-retry']");                                 // still open: asked again
+  await page.waitForSelector("#close-title");
+  assert.deepEqual((await page.evaluate(() => window.calls)).at(-1), ["update_project", { anyway: false }]);
+  await page.evaluate(() => { window.VERSION_ERROR = ""; });
+  await page.click("[data-act='close-anyway']");
+  await page.waitForSelector("#close-title", { state: "detached" });
+  assert.deepEqual((await page.evaluate(() => window.calls)).at(-1), ["update_project", { anyway: true }]);
   await page.close();
 });
 

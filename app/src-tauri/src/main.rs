@@ -697,8 +697,11 @@ async fn save_version(app: AppHandle, shared: State<'_, Shared>, message: String
                       email: Option<String>) -> Result<View, String> {
     let shared: Shared = shared.inner().clone();
     let project = shared.lock().unwrap().project.clone().ok_or("Choose a project first.")?;
-    if shared.lock().unwrap().checking {
-        return Err("Wait for the check to finish, then save.".into());
+    {
+        let i = shared.lock().unwrap();
+        if i.checking || i.changed_at.is_some() {
+            return Err("Wait for the check to finish, then save.".into());
+        }
     }
     save(&project, &message, name, email)?;
     check(&app, &shared); // the list of changed files is now empty
@@ -787,6 +790,7 @@ fn send_for_review(project: &Project, open: &dyn Fn(&str) -> Result<(), String>)
     if branch.is_empty() {
         return Err("Start a change first: there is no branch to send.".into());
     }
+    let _turn = github_turn();
     git(Path::new(&project.work), &["push", "-q", "-u", "origin", &branch])
         .map_err(|e| push_error(&e))?;
     if branch != default && !github.is_empty() {
@@ -813,47 +817,176 @@ fn in_the_way(e: String) -> String {
     e
 }
 
-/// Update: bring the versions others sent. KiCad files can't be combined line by line, so
-/// unsaved work must be saved first, and a file changed on both sides is kept from one side.
-fn update(project: &Project) -> Result<String, String> {
+/// What the page looks for in an error, to ask instead of showing it (as "identity:").
+const KICAD_OPEN: &str = "kicad-open:";
+
+/// The editors KiCad has open on the project, from the lock files it keeps beside each file
+/// open (`~riego.kicad_pcb.lck`, gone when the editor closes; left behind if KiCad crashed).
+fn open_in_kicad(dir: &Path, depth: usize) -> std::collections::BTreeSet<&'static str> {
+    let mut found = std::collections::BTreeSet::new();
+    for p in fs::read_dir(dir).into_iter().flatten().filter_map(|e| e.ok().map(|e| e.path())) {
+        let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+        if name.starts_with('~') && name.ends_with(".kicad_pcb.lck") {
+            found.insert("board");
+        } else if name.starts_with('~') && name.ends_with(".kicad_sch.lck") {
+            found.insert("schematic");
+        } else if depth > 0 && !name.starts_with('.') && !name.ends_with("-backups") && p.is_dir() {
+            found.extend(open_in_kicad(&p, depth - 1));
+        }
+    }
+    found
+}
+
+/// KiCad doesn't notice that a file it has open changed, and its next save puts the old one
+/// back without a word (tried with KiCad 10.0.4): what others did would be undone. So its
+/// editors have to be closed before an action that writes those files.
+fn ask_to_close(project: &Project, anyway: bool) -> Result<(), String> {
+    let open = open_in_kicad(Path::new(&project.dir), 4);
+    if anyway || open.is_empty() {
+        return Ok(());
+    }
+    Err(format!("{KICAD_OPEN}{}", open.into_iter().collect::<Vec<_>>().join(" and the ")))
+}
+
+/// Does going from one version to another ("a..b", "a...b") write files KiCad edits?
+fn writes_kicad_files(work: &Path, range: &str) -> bool {
+    git(work, &["diff", "--name-only", "--no-renames", "-z", range])
+        .map_or(true, |o| o.split('\0').any(|p| p.contains(".kicad_")))
+}
+
+/// Git joins two versions of a text file when they changed different lines. A board joined
+/// like that opens, with two parts on the same spot: KiCad's drawings are always one side's.
+const ONE_SIDE: &str = "*.kicad_pcb merge=binary\n*.kicad_sch merge=binary\n*.kicad_sym merge=binary\n*.kicad_mod merge=binary\n";
+
+/// `git merge` with that rule, without touching the user's settings or the repository's: it
+/// goes in an attributes file of the app's, after the user's own if there is one.
+fn merge(project: &Project, args: &[&str]) -> Result<String, String> {
+    let work = Path::new(&project.work);
+    let own = git(work, &["config", "--path", "core.attributesFile"]).ok().filter(|p| !p.is_empty()).map(PathBuf::from)
+        .or_else(|| std::env::var_os("XDG_CONFIG_HOME").map(|c| PathBuf::from(c).join("git").join("attributes")))
+        .or_else(|| std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+            .map(|h| PathBuf::from(h).join(".config").join("git").join("attributes")));
+    let own = own.and_then(|p| fs::read_to_string(p).ok()).unwrap_or_default();
+    let file = work.join(OUT).join("gitattributes");
+    let _ = fs::create_dir_all(work.join(OUT));
+    fs::write(&file, format!("{own}\n{ONE_SIDE}")).map_err(|e| e.to_string())?;
+    let setting = format!("core.attributesFile={}", file.display());
+    let mut all = vec!["-c", setting.as_str(), "merge"];
+    all.extend(args);
+    git(work, &all)
+}
+
+/// One conversation with GitHub at a time: two git fetches at once refuse each other.
+static GITHUB: Mutex<()> = Mutex::new(());
+
+fn github_turn() -> std::sync::MutexGuard<'static, ()> {
+    GITHUB.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn exists(work: &Path, reference: &str) -> bool {
+    git(work, &["rev-parse", "--verify", "--quiet", reference]).is_ok()
+}
+
+/// Update: bring the versions others sent, to this branch and, on a change, to main too (its
+/// pull request could not join a board that main has changed since). Unsaved work must be
+/// saved first, and a KiCad file changed on both sides is kept from one side.
+fn update(project: &Project, anyway: bool) -> Result<String, String> {
     let v = versions_of(project);
     if unsaved(&v) {
         return Err("Save a version first, then Update.".into());
     }
     let work = Path::new(&project.work);
+    let _turn = github_turn();
     git(work, &["fetch", "-q", "origin"]).map_err(|e| format!("GitHub did not answer: {e}"))?;
-    if git(work, &["rev-parse", "--abbrev-ref", "@{u}"]).is_err() {
-        let branch = text(&v, "branch");
-        if git(work, &["rev-parse", "--verify", "--quiet", &format!("refs/remotes/origin/{branch}")]).is_err() {
-            return Err("Nothing to update from: this change is not on GitHub yet.".into());
-        }
-        git(work, &["branch", "-q", "--set-upstream-to", &format!("origin/{branch}")])?;
+    let (branch, default) = (text(&v, "branch"), text(&v, "default"));
+    let sent = format!("origin/{branch}");
+    if git(work, &["rev-parse", "--abbrev-ref", "@{u}"]).is_err() && exists(work, &format!("refs/remotes/{sent}")) {
+        git(work, &["branch", "-q", "--set-upstream-to", &sent])?;
     }
-    let behind = git(work, &["rev-list", "--count", "HEAD..@{u}"])?.parse::<u32>().unwrap_or(0);
+    let mut from = vec![];
+    if exists(work, "@{u}") {
+        from.push("@{u}".to_string());
+    }
+    if branch != default && exists(work, &format!("refs/remotes/origin/{default}")) {
+        from.push(format!("origin/{default}"));
+    }
+    if from.is_empty() {
+        return Err("Nothing to update from: this is not on GitHub yet.".into());
+    }
+    let mut count = vec!["rev-list", "--count"];
+    count.extend(from.iter().map(String::as_str));
+    count.extend(["--not", "HEAD"]);
+    let behind = git(work, &count)?.parse::<u32>().unwrap_or(0);
     if behind == 0 {
         return Ok("Already up to date.".into());
     }
-    let n = if behind == 1 { "1 new version".to_string() } else { format!("{behind} new versions") };
-    if git(work, &["merge", "-q", "--ff-only", "@{u}"]).is_ok() {
-        return Ok(format!("Updated: {n}. {REOPEN}"));
+    if from.iter().any(|f| writes_kicad_files(work, &format!("HEAD...{f}"))) {
+        ask_to_close(project, anyway)?;
     }
-    match git(work, &["merge", "-q", "--no-edit", "@{u}"]) {
-        Ok(_) => Ok(format!("Updated: {n}, combined with yours. {REOPEN}")),
-        Err(e) => {
+    let n = if behind == 1 { "1 new version".to_string() } else { format!("{behind} new versions") };
+    let mut combined = "";
+    for f in &from {
+        if git(work, &["merge-base", "--is-ancestor", f, "HEAD"]).is_ok() || merge(project, &["-q", "--ff-only", f]).is_ok() {
+            continue;
+        }
+        if let Err(e) = merge(project, &["-q", "--no-edit", f]) {
             let conflicts = git(work, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
             if conflicts.is_empty() {
-                Err(in_the_way(e))
-            } else {
-                Ok("Some files were changed on both sides: choose which to keep.".into())
+                return Err(in_the_way(e));
+            }
+            return Ok("Some files were changed on both sides: choose which to keep.".into());
+        }
+        combined = ", combined with yours";
+    }
+    Ok(format!("Updated: {n}{combined}. {REOPEN}"))
+}
+
+/// Ask GitHub for news without the user having asked: no sign-in window, no long wait.
+/// Whether there are any.
+fn quiet_fetch(work: &Path) -> bool {
+    if git(work, &["remote", "get-url", "origin"]).is_err() {
+        return false;
+    }
+    let _turn = github_turn();
+    let refs = || git(work, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/remotes/origin"]).unwrap_or_default();
+    let before = refs();
+    let mut cmd = Command::new(git_bin());
+    cmd.arg("-C").arg(work).args(["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=15", "fetch", "-q", "origin"])
+        .env("GIT_TERMINAL_PROMPT", "0").env("GCM_INTERACTIVE", "never").env("GIT_ASKPASS", "true")
+        .env("SSH_ASKPASS_REQUIRE", "never")
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let _ = quiet(&mut cmd).status(); // offline or not signed in: Update says so when asked
+    before != refs()
+}
+
+/// When a project opens and every ten minutes after: what others sent to GitHub, so the
+/// window can say "Ana also changed the board" before both have worked on it for hours.
+fn listener(app: AppHandle, shared: Shared) {
+    const EVERY: Duration = Duration::from_secs(600);
+    thread::spawn(move || {
+        let mut last: Option<(String, Instant)> = None;
+        loop {
+            thread::sleep(Duration::from_secs(1));
+            let Some(work) = shared.lock().unwrap().project.as_ref().map(|p| p.work.clone()) else { continue };
+            if last.as_ref().map_or(false, |(w, at)| *w == work && at.elapsed() < EVERY) {
+                continue;
+            }
+            let news = quiet_fetch(Path::new(&work));
+            last = Some((work.clone(), Instant::now()));
+            let same = shared.lock().unwrap().project.as_ref().map_or(false, |p| p.work == work);
+            if news && same {
+                check(&app, &shared); // status.json says who changed what
             }
         }
-    }
+    });
 }
 
 /// After Update met files changed on both sides: keep "mine" or "theirs" for each, or give
 /// up the update ("abort").
-fn keep_one_side(project: &Project, keep: &std::collections::BTreeMap<String, String>, abort: bool) -> Result<String, String> {
+fn keep_one_side(project: &Project, keep: &std::collections::BTreeMap<String, String>, abort: bool,
+                 anyway: bool) -> Result<String, String> {
     let work = Path::new(&project.work);
+    ask_to_close(project, anyway)?;
     if abort {
         git(work, &["merge", "--abort"])?;
         return Ok("Update cancelled: your files are as they were.".into());
@@ -874,16 +1007,21 @@ fn keep_one_side(project: &Project, keep: &std::collections::BTreeMap<String, St
 }
 
 /// Back to main (after a change was accepted on GitHub): switch, then bring it up to date.
-fn back_to_default(project: &Project) -> Result<String, String> {
+fn back_to_default(project: &Project, anyway: bool) -> Result<String, String> {
     let v = versions_of(project);
     if unsaved(&v) {
         return Err("Save a version first, then go back.".into());
     }
     let (work, default) = (Path::new(&project.work), text(&v, "default"));
+    let _turn = github_turn();
+    let fetched = git(work, &["fetch", "-q", "origin"]).is_ok();
+    let sent = format!("origin/{default}");
+    if writes_kicad_files(work, &format!("HEAD..{default}"))
+        || (exists(work, &format!("refs/remotes/{sent}")) && writes_kicad_files(work, &format!("HEAD..{sent}"))) {
+        ask_to_close(project, anyway)?;
+    }
     git(work, &["switch", "-q", &default]).map_err(in_the_way)?;
-    let synced = git(work, &["fetch", "-q", "origin"]).is_ok()
-        && git(work, &["rev-parse", "--abbrev-ref", "@{u}"]).is_ok()
-        && git(work, &["merge", "-q", "--ff-only", "@{u}"]).is_ok();
+    let synced = fetched && exists(work, "@{u}") && git(work, &["merge", "-q", "--ff-only", "@{u}"]).is_ok();
     let with = if synced { ", up to date with GitHub" } else { "" };
     Ok(format!("Back on {default}{with}. {REOPEN}"))
 }
@@ -911,7 +1049,8 @@ async fn version_action(app: AppHandle, shared: Shared,
                         f: impl FnOnce(&Project) -> Result<String, String>) -> Result<Shown, String> {
     let project = {
         let i = shared.lock().unwrap();
-        if i.checking || i.ordering.is_some() {
+        // changed_at: a save not checked yet, which the list of changed files doesn't have
+        if i.checking || i.ordering.is_some() || i.changed_at.is_some() {
             return Err("Wait for the check to finish, then try again.".into());
         }
         i.project.clone().ok_or("Choose a project first.")?
@@ -932,19 +1071,19 @@ async fn send_review(app: AppHandle, shared: State<'_, Shared>) -> Result<Shown,
 }
 
 #[tauri::command]
-async fn update_project(app: AppHandle, shared: State<'_, Shared>) -> Result<Shown, String> {
-    version_action(app, shared.inner().clone(), update).await
+async fn update_project(app: AppHandle, shared: State<'_, Shared>, anyway: Option<bool>) -> Result<Shown, String> {
+    version_action(app, shared.inner().clone(), move |p| update(p, anyway.unwrap_or(false))).await
 }
 
 #[tauri::command]
 async fn keep_sides(app: AppHandle, shared: State<'_, Shared>, keep: std::collections::BTreeMap<String, String>,
-                    abort: bool) -> Result<Shown, String> {
-    version_action(app, shared.inner().clone(), move |p| keep_one_side(p, &keep, abort)).await
+                    abort: bool, anyway: Option<bool>) -> Result<Shown, String> {
+    version_action(app, shared.inner().clone(), move |p| keep_one_side(p, &keep, abort, anyway.unwrap_or(false))).await
 }
 
 #[tauri::command]
-async fn back_to_main(app: AppHandle, shared: State<'_, Shared>) -> Result<Shown, String> {
-    version_action(app, shared.inner().clone(), back_to_default).await
+async fn back_to_main(app: AppHandle, shared: State<'_, Shared>, anyway: Option<bool>) -> Result<Shown, String> {
+    version_action(app, shared.inner().clone(), move |p| back_to_default(p, anyway.unwrap_or(false))).await
 }
 
 /// The Parts view's drawing: the board and the grouped BOM, from the last check.
@@ -1130,7 +1269,8 @@ fn main() {
                     shared.lock().unwrap().problem = Some(e);
                 }
             }
-            ticker(handle, shared.clone());
+            ticker(handle.clone(), shared.clone());
+            listener(handle, shared.clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![get_state, choose_project, check_now, prepare_order, open_package, save_version,
@@ -1251,6 +1391,101 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// Two people with the same repository, a bare one between them standing in for GitHub.
+    fn two_people(name: &str, board: &str) -> (PathBuf, Project, PathBuf) {
+        let root = tmp(name);
+        let (origin, ana_dir, luis_dir) = (root.join("origin.git"), root.join("ana"), root.join("luis"));
+        git(&root, &["init", "-q", "--bare", "-b", "main", origin.to_str().unwrap()]).unwrap();
+        fs::create_dir_all(&ana_dir).unwrap();
+        let ana = project_in(&ana_dir);
+        fs::write(ana_dir.join("riego.kicad_pcb"), board).unwrap();
+        start_versions(&ana, Some("Ana".into()), Some("ana@example.com".into())).unwrap();
+        git(&ana_dir, &["remote", "add", "origin", origin.to_str().unwrap()]).unwrap();
+        git(&ana_dir, &["push", "-q", "-u", "origin", "main"]).unwrap();
+        git(&root, &["clone", "-q", origin.to_str().unwrap(), luis_dir.to_str().unwrap()]).unwrap();
+        git(&luis_dir, &["config", "user.name", "Luis"]).unwrap();
+        git(&luis_dir, &["config", "user.email", "luis@example.com"]).unwrap();
+        (root, resolve(&ana_dir).unwrap(), luis_dir)
+    }
+
+    fn commit(dir: &Path, file: &str, content: &str) {
+        fs::write(dir.join(file), content).unwrap();
+        git(dir, &["add", "-A"]).unwrap();
+        git(dir, &["commit", "-q", "-m", "A version"]).unwrap();
+    }
+
+    #[test]
+    fn two_versions_of_a_board_are_never_joined() {
+        // different lines, far apart: git alone would join them without a word
+        let lines = |a: &str, b: &str| format!("(kicad_pcb\n (r1 {a})\n{} (r2 {b})\n)\n", " (x)\n".repeat(30));
+        let (root, ana, luis_dir) = two_people("joined", &lines("0", "0"));
+        let ana_dir = PathBuf::from(&ana.dir);
+        commit(&luis_dir, "riego.kicad_pcb", &lines("9", "0"));
+        commit(&luis_dir, "notes.txt", "luis\n");
+        git(&luis_dir, &["push", "-q", "origin", "main"]).unwrap();
+        commit(&ana_dir, "riego.kicad_pcb", &lines("0", "9"));
+        versions(&ana, serde_json::json!({"changed": [], "branch": "main", "default": "main"}));
+        assert!(quiet_fetch(&ana_dir)); // there is news, once
+        assert!(!quiet_fetch(&ana_dir));
+        assert!(update(&ana, false).unwrap().contains("both sides"));
+        assert_eq!(git(&ana_dir, &["diff", "--name-only", "--diff-filter=U"]).unwrap(), "riego.kicad_pcb");
+        let keep = std::collections::BTreeMap::from([("riego.kicad_pcb".to_string(), "theirs".to_string())]);
+        keep_one_side(&ana, &keep, false, false).unwrap();
+        let kept = fs::read_to_string(ana_dir.join("riego.kicad_pcb")).unwrap();
+        assert_eq!(kept.replace("\r\n", "\n"), lines("9", "0")); // Git for Windows writes CRLF
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_change_gets_what_main_got_meanwhile() {
+        let (root, ana, luis_dir) = two_people("meanwhile", "(kicad_pcb)");
+        let ana_dir = PathBuf::from(&ana.dir);
+        start_change(&ana, "Power").unwrap();
+        commit(&ana_dir, "power.kicad_sch", "(kicad_sch)");
+        commit(&luis_dir, "riego.kicad_pcb", "(kicad_pcb (luis))");
+        git(&luis_dir, &["push", "-q", "origin", "main"]).unwrap();
+        // a change never sent has no branch on GitHub, but main has news
+        versions(&ana, serde_json::json!({"changed": [], "branch": "power", "default": "main"}));
+        assert!(update(&ana, false).unwrap().starts_with("Updated: 1 new version, combined with yours."));
+        assert_eq!(fs::read_to_string(ana_dir.join("riego.kicad_pcb")).unwrap(), "(kicad_pcb (luis))");
+        assert_eq!(update(&ana, false).unwrap(), "Already up to date.");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn kicad_must_be_closed_before_its_files_change() {
+        let (root, ana, luis_dir) = two_people("open", "(kicad_pcb)");
+        let ana_dir = PathBuf::from(&ana.dir);
+        versions(&ana, serde_json::json!({"changed": [], "branch": "main", "default": "main"}));
+        fs::write(ana_dir.join("~riego.kicad_pro.lck"), "{}").unwrap(); // KiCad's main window only
+        assert!(open_in_kicad(&ana_dir, 4).is_empty());
+        fs::create_dir_all(ana_dir.join("sheets")).unwrap();
+        fs::write(ana_dir.join("sheets").join("~power.kicad_sch.lck"), "{}").unwrap();
+        fs::write(ana_dir.join("~riego.kicad_pcb.lck"), "{}").unwrap();
+
+        commit(&luis_dir, "notes.txt", "nothing KiCad opens");
+        git(&luis_dir, &["push", "-q", "origin", "main"]).unwrap();
+        assert!(update(&ana, false).unwrap().starts_with("Updated"));
+
+        commit(&luis_dir, "riego.kicad_pcb", "(kicad_pcb (luis))");
+        git(&luis_dir, &["push", "-q", "origin", "main"]).unwrap();
+        assert_eq!(update(&ana, false).unwrap_err(), "kicad-open:board and the schematic");
+        assert_eq!(fs::read_to_string(ana_dir.join("riego.kicad_pcb")).unwrap(), "(kicad_pcb)"); // untouched
+        assert!(update(&ana, true).unwrap().starts_with("Updated")); // a lock left by a crash
+        assert_eq!(fs::read_to_string(ana_dir.join("riego.kicad_pcb")).unwrap(), "(kicad_pcb (luis))");
+
+        // Back to main: only when the board is another one there
+        start_change(&ana, "Same board").unwrap();
+        versions(&ana, serde_json::json!({"changed": [], "branch": "same-board", "default": "main"}));
+        assert!(back_to_default(&ana, false).is_ok());
+        git(&ana_dir, &["switch", "-q", "same-board"]).unwrap();
+        fs::write(ana_dir.join("riego.kicad_pcb"), "(kicad_pcb (ana))").unwrap();
+        git(&ana_dir, &["commit", "-q", "-am", "Ana's"]).unwrap();
+        assert!(back_to_default(&ana, false).unwrap_err().starts_with(KICAD_OPEN));
+        assert_eq!(git(&ana_dir, &["branch", "--show-current"]).unwrap(), "same-board");
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn paths_as_people_read_them() {
         assert_eq!(plain(Path::new(r"\\?\C:\boards\riego")), r"C:\boards\riego");
@@ -1313,11 +1548,11 @@ mod tests {
         versions(&ana, serde_json::json!({"changed": [{"path": "riego.kicad_pcb"}], "remote": true,
                                           "branch": "move-the-usb-connector", "default": "main"}));
         assert!(send_for_review(&ana, &|_| Ok(())).unwrap_err().contains("Save a version first"));
-        assert!(update(&ana).unwrap_err().contains("Save a version first"));
+        assert!(update(&ana, false).unwrap_err().contains("Save a version first"));
 
         // back on main; Luis changes the same board on GitHub, Ana too, locally
         versions(&ana, serde_json::json!({"changed": [], "default": "main", "branch": "move-the-usb-connector"}));
-        back_to_default(&ana).unwrap();
+        back_to_default(&ana, false).unwrap();
         let luis_dir = root.join("luis");
         git(&root, &["clone", "-q", origin.to_str().unwrap(), luis_dir.to_str().unwrap()]).unwrap();
         git(&luis_dir, &["config", "user.name", "Luis"]).unwrap();
@@ -1329,14 +1564,14 @@ mod tests {
         git(&ana_dir, &["commit", "-q", "-am", "Ana's board"]).unwrap();
 
         versions(&ana, serde_json::json!({"changed": [], "branch": "main", "default": "main"}));
-        assert_eq!(update(&ana).unwrap(), "Some files were changed on both sides: choose which to keep.");
+        assert_eq!(update(&ana, false).unwrap(), "Some files were changed on both sides: choose which to keep.");
         let mut keep = std::collections::BTreeMap::new();
-        assert!(keep_one_side(&ana, &keep, false).unwrap_err().contains("every file"));
+        assert!(keep_one_side(&ana, &keep, false, false).unwrap_err().contains("every file"));
         keep.insert("riego.kicad_pcb".to_string(), "theirs".to_string());
-        assert!(keep_one_side(&ana, &keep, false).unwrap().starts_with("Updated."));
+        assert!(keep_one_side(&ana, &keep, false, false).unwrap().starts_with("Updated."));
         assert_eq!(fs::read_to_string(ana_dir.join("riego.kicad_pcb")).unwrap(), "(kicad_pcb (luis))");
         assert_eq!(git(&ana_dir, &["status", "--porcelain"]).unwrap(), "");
-        assert_eq!(update(&ana).unwrap(), "Already up to date.");
+        assert_eq!(update(&ana, false).unwrap(), "Already up to date.");
 
         // Luis sends again; Ana sends without updating: she is told to update, not git's advice
         fs::write(luis_dir.join("riego.kicad_pcb"), "(kicad_pcb (luis 2))").unwrap();
@@ -1348,13 +1583,13 @@ mod tests {
         // Ana deletes the file Luis changed: keeping hers keeps it deleted
         git(&ana_dir, &["rm", "-q", "riego.kicad_pcb"]).unwrap();
         git(&ana_dir, &["commit", "-q", "-m", "No board"]).unwrap();
-        assert!(update(&ana).unwrap().contains("both sides"));
+        assert!(update(&ana, false).unwrap().contains("both sides"));
         keep.insert("riego.kicad_pcb".to_string(), "mine".to_string());
         // meanwhile Ana's firmware has unsaved work: neither cancelling nor updating touches it
         fs::write(ana_dir.join("main.c"), "ana's firmware").unwrap();
-        keep_one_side(&ana, &keep, true).unwrap();
-        assert!(update(&ana).unwrap().contains("both sides"));
-        assert!(keep_one_side(&ana, &keep, false).unwrap().starts_with("Updated."));
+        keep_one_side(&ana, &keep, true, false).unwrap();
+        assert!(update(&ana, false).unwrap().contains("both sides"));
+        assert!(keep_one_side(&ana, &keep, false, false).unwrap().starts_with("Updated."));
         assert!(!ana_dir.join("riego.kicad_pcb").exists());
         assert_eq!(fs::read_to_string(ana_dir.join("main.c")).unwrap(), "ana's firmware");
 
@@ -1363,7 +1598,7 @@ mod tests {
         git(&luis_dir, &["add", "main.c"]).unwrap();
         git(&luis_dir, &["commit", "-q", "-m", "Firmware"]).unwrap();
         git(&luis_dir, &["push", "-q", "origin", "main"]).unwrap();
-        assert!(update(&ana).unwrap_err().contains("not the board's"));
+        assert!(update(&ana, false).unwrap_err().contains("not the board's"));
         assert_eq!(fs::read_to_string(ana_dir.join("main.c")).unwrap(), "ana's firmware");
         let _ = fs::remove_dir_all(&root);
     }
