@@ -1,0 +1,72 @@
+# The installer, KiCad and the app on a real Windows desktop, pressing the app's own buttons
+# (app/tests/windows/real.mjs): what no other test sees, the app and KiCad open together on
+# the same board. Run it by hand before a release (Actions → Windows, for real → Run
+# workflow); on pull requests, only when the test itself changes. It builds the installer
+# and installs KiCad, so it takes about 20 minutes. The screenshots are the run's artifact.
+name: Windows, for real
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["app/tests/windows/**", ".github/workflows/windows-real.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    uses: ./.github/workflows/app.yml
+
+  try:
+    needs: installer
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: kicad-hub-app-windows
+          path: installer
+      - name: The app, from its installer
+        run: |
+          installer/*.exe //S
+          for i in $(seq 60); do [ -f "$LOCALAPPDATA/kicad-hub/kicad-hub.exe" ] && break; sleep 1; done
+          ls "$LOCALAPPDATA/kicad-hub"
+      - name: KiCad
+        run: |
+          choco install kicad -y --no-progress --limit-output | tail -5
+          ls "/c/Program Files/KiCad"/*/bin/*.exe
+      - name: KiCad's settings, as after its first start
+        run: |
+          v=$(ls "/c/Program Files/KiCad" | sort -V | tail -1)
+          dir="$APPDATA/kicad/$v"
+          mkdir -p "$dir"
+          cat > "$dir/kicad_common.json" <<'JSON'
+          {"api": {"enable_server": true}, "graphics": {"canvas_type": 2},
+           "do_not_show_again": {"data_collection_prompt": true, "update_check_prompt": true, "zone_fill_warning": true}}
+          JSON
+          cp "/c/Program Files/KiCad/$v/share/kicad/template/"{sym,fp}-lib-table "$dir/"
+          # without the three tables it asks its first-start questions
+          echo '(design_block_lib_table (version 7))' > "$dir/design-block-lib-table"
+          ls -la "$dir"
+      - name: Let the test press the app's buttons (WebView2's debugging port)
+        shell: powershell
+        run: |
+          foreach ($root in "HKLM:", "HKCU:") {
+            $key = "$root\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+            New-Item -Path $key -Force | Out-Null
+            Set-ItemProperty -Path $key -Name "kicad-hub.exe" -Value "--remote-debugging-port=9222"
+          }
+      - name: Try it
+        run: |
+          npm install --no-save --no-audit --no-fund playwright@1.56.1 2>&1 | tail -1
+          node app/tests/windows/real.mjs shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-real
+          path: shots/
+          if-no-files-found: ignore

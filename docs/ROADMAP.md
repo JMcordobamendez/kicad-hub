@@ -771,8 +771,9 @@ Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per P
       pass: the app finds KiCad and checks the board, Show in KiCad selects, a part moved
       and saved is seen by itself and drawn (5 s), Save version, Start a change, Send for
       review, Update stops while KiCad has the board open and goes on once it is closed,
-      and "See both" before keeping one side. The test is in the branch `windows-real`
-      (`app/tests/windows/real.mjs` and its workflow, about 9 minutes), not in main.
+      and "See both" before keeping one side. The test is in the project since the
+      same day (owner: "sí, añade la prueba de Windows"): `app/tests/windows/real.mjs`, run
+      by hand before each release from *Actions → Windows, for real*.
       Not covered: signing in to GitHub (a local repository stood in for it) and the
       owner's own PC. Seen there: when KiCad fills the copper zones again, small changes all
       over the board join into one frame almost as big as the board (fixed, next item)
