@@ -38,6 +38,7 @@ function mockCore(initial) {
         if (window.ORDER_ERROR) throw window.ORDER_ERROR;
         state = { ...state, ordering: "Starting" };
       }
+      if (name === "new_repository") return null;
       if (name === "open_package" || name === "open_review") return null;
       if (name === "get_board") return window.BOARD || null;
       if (name === "see_changes") {
@@ -45,7 +46,7 @@ function mockCore(initial) {
         return window.CHANGES;
       }
       if (name === "show_footprints") return { ok: true, message: `Selected ${args.ids.length} items in KiCad.` };
-      if (["new_change", "send_review", "update_project", "keep_sides", "back_to_main"].includes(name)) {
+      if (["connect_github", "add_checks", "new_change", "send_review", "update_project", "keep_sides", "back_to_main"].includes(name)) {
         if (window.VERSION_ERROR) throw window.VERSION_ERROR;
         return { ok: true, message: `done: ${name}` };
       }
@@ -327,7 +328,7 @@ await test("on main without GitHub: no review buttons; with files changed on bot
   status.versions = { ...status.versions, changed: [], branch: "main", default: "main", remote: false, github: "",
                       upstream: "", ahead: 0, behind: 0, conflicts: [] };
   let page = await open({ ...base, status });
-  assert.deepEqual(await page.$$eval(".versions-buttons .pill", (e) => e.map((b) => b.textContent)), ["Start a change"]);
+  assert.deepEqual(await page.$$eval(".versions-buttons .pill", (e) => e.map((b) => b.textContent)), ["Start a change", "Put it on GitHub"]);
   await page.close();
   status.versions = { ...status.versions, remote: true, behind: 3,
                       incoming: [{ path: "hw/riego.kicad_pcb", what: "Board", who: ["Ana"], both: true }],
@@ -604,6 +605,44 @@ await test("copper in both versions is painted as the same, not as added", async
     }, dot));
   }
   assert.deepEqual(colours, ["211,50,42", "207,214,209", "11,143,75"]);          // removed, the same, added
+  await page.close();
+});
+
+await test("put it on GitHub: the repository, its address, and the checks", async () => {
+  const versions = { ...fixture("status-tidy.json").versions, git: true, repo: true, head: "744cb38", branch: "main", default: "main",
+    changed: [], remote: false, github: "", checks: false };
+  const page = await open({ ...base, status: { ...fixture("status-tidy.json"), versions } });
+  const calls = () => page.evaluate(() => window.calls.slice(1));
+  assert.equal(await page.locator("[data-act='send']").count(), 0);
+  await page.click("[data-act='github']");
+  await page.click("[data-act='github-new']");
+  await page.waitForFunction(() => document.activeElement.id === "github-address");
+  await page.keyboard.type("ana/riego");
+  await page.uncheck("#github-checks");
+  await page.evaluate((s) => window.pushState(s), { ...base, status: { ...fixture("status-tidy.json"), versions } }); // a check ends
+  assert.equal(await page.inputValue("#github-address"), "ana/riego");           // what was typed stays
+  assert.equal(await page.isChecked("#github-checks"), false);
+  if (shots) await page.screenshot({ path: join(shots, "github.png") });
+  await page.evaluate(() => { window.VERSION_ERROR = "That repository is not empty."; });
+  await page.click("[data-act='github-go']");
+  assert.equal(await page.textContent(".modal [role='alert']"), "That repository is not empty.");
+  await page.evaluate(() => { window.VERSION_ERROR = null; });
+  await page.check("#github-checks");
+  await page.press("#github-address", "Enter");
+  await page.waitForSelector(".modal", { state: "detached" });
+  assert.match(await page.textContent(".versions .said"), /done: connect_github/);
+  assert.deepEqual((await calls()).filter(([n]) => /github|new_repository/.test(n)).map(([n, a]) => [n, a.address, a.checks]),
+                   [["new_repository", undefined, undefined], ["connect_github", "ana/riego", false], ["connect_github", "ana/riego", true]]);
+  // on GitHub already, without the checks: they are offered, but not from a change
+  const there = { ...versions, remote: true, github: "https://github.com/ana/riego" };
+  await page.evaluate((s) => window.pushState(s), { ...base, status: { ...fixture("status-tidy.json"), versions: there } });
+  assert.equal(await page.locator("[data-act='github']").count(), 0);
+  await page.click("[data-act='checks']");
+  assert.deepEqual((await calls()).at(-1)[0], "add_checks");
+  for (const v of [{ ...there, branch: "usb" }, { ...there, checks: true }]) {
+    await page.evaluate((s) => window.pushState(s), { ...base, status: { ...fixture("status-tidy.json"), versions: v } });
+    assert.equal(await page.locator("[data-act='checks']").count(), 0);
+  }
   await page.close();
 });
 

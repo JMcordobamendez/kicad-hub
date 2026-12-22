@@ -1059,6 +1059,7 @@ def versions(name, reports, folder="."):
     server, repo = github_repo(url)
     info["remote"] = bool(url)
     info["github"] = f"{server}/{repo}" if repo else ""
+    info["checks"] = github_checks(_git_out("rev-parse", "--show-toplevel") or ".")
     upstream = _git_out("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}") if head else ""
     info["upstream"] = upstream
     info["ahead"] = info["behind"] = 0
@@ -1084,6 +1085,18 @@ def versions(name, reports, folder="."):
         added, removed, changed = plain.bom_changes(saved, current)
         info["bom"] = {"added": added, "removed": removed, "changed": changed}
     return info
+
+
+def github_checks(top):
+    """Whether one of the repository's workflows runs kicad-hub on GitHub."""
+    for path in glob.glob(f"{glob.escape(top)}/.github/workflows/*.y*ml"):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                if re.search(r"^[^#\n]*\buses:\s*[\"']?[^\s\"']+/kicad-hub@", f.read(), re.M | re.I):
+                    return True
+        except OSError:
+            pass
+    return False
 
 
 CHANGES_FILE = "changes.json"

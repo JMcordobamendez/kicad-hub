@@ -45,7 +45,8 @@ the three steps are done on github.com.
    link to *Settings → Pages*: choose *Deploy from a branch*, branch `kicad-hub-site`,
    *Save*. A minute later the report links to the design in the browser.
 
-Starting a new board, or the project is not on GitHub yet? The [manual](docs/manual.md)
+The project is not on GitHub yet? The [desktop app](#on-your-pc-beside-kicad-desktop-app-preview)
+puts it there and adds the file, with no command line (*Put it on GitHub*). For a new board, the [manual](docs/manual.md)
 goes step by step, with or [without the command line](docs/manual.md#9-without-the-command-line-github-desktop).
 
 ### On your PC, beside KiCad (desktop app, preview)
