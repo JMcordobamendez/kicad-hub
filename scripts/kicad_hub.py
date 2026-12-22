@@ -81,6 +81,7 @@ import bom_virtual
 import changes
 import detect
 import kicad
+import making
 import status as plain
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -914,6 +915,8 @@ def cmd_run(args):
     order = plain.order(args.out, made, round(time.monotonic() - started, 1),
                         datetime.datetime.now().astimezone().isoformat(timespec="seconds"))
     order["design"] = design  # what it was made from: the app says when the board changed since
+    if has_pcb and order.get("cost"):
+        order["making"] = making.of_order(f"{folder}/{name}.kicad_pcb", reports)
     write_json(f"{args.out}/{ORDER_FILE}", order)
     return 0
 

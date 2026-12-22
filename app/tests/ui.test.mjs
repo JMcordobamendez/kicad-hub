@@ -40,7 +40,7 @@ function mockCore(initial) {
         state = { ...state, ordering: "Starting" };
       }
       if (name === "new_repository" || name === "open_github") return null;
-      if (name === "open_package" || name === "open_review") return null;
+      if (name === "open_package" || name === "open_quote" || name === "open_review") return null;
       if (name === "get_board") return window.BOARD || null;
       if (name === "see_changes") {
         if (window.CHANGES_WAIT) await window.CHANGES_WAIT;
@@ -228,7 +228,7 @@ await test("the order card before, during and after Prepare the order", async ()
   const order = fixture("order-done.json");
   await page.evaluate(([s, o]) => window.pushState({ ...s, ordering: null, order: o }), [base, order]);
   const amounts = await page.$$eval(".price", (els) => els.map((e) => e.textContent.replace(/\s+/g, " ").trim()));
-  assert.deepEqual(amounts, ["$53.74 a single board", "$26.13 each, if you order 10", "$20.59 each, if you order 100"]);
+  assert.deepEqual(amounts, ["$53.74 the parts of one board", "$26.13 each, if you order 10", "$20.59 each, if you order 100"]);
   assert.match(await page.textContent(".short-head"), /For 100 boards, five parts are short on stock/);
   assert.equal(await page.$$eval(".short-row", (e) => e.length), 5);
   assert.match(await page.textContent(".order-card"), /2 links could not be checked/);
@@ -243,10 +243,27 @@ await test("the order card before, during and after Prepare the order", async ()
   await page.close();
 });
 
+await test("what having it made costs, about", async () => {
+  const making = { boards: 5, symbol: "$", fab: "JLCPCB", bare: 2, placing: 16.84, parts: 1.82, total: 20.66, by_hand: 3.82,
+    open: false, notes: ["JLCPCB does not have J1: you would solder it yourself."], date: "22 December 2026" };
+  const order = { ...fixture("order-done.json"), making };
+  const page = await open({ ...base, order });
+  const said = async () => (await page.textContent(".making")).replace(/\s+/g, " ");
+  assert.match(await said(), /Having it made: 5 boards about \$20\.66with the parts soldered about \$3\.82if you solder them/);
+  assert.match(await said(), /5 bare boardsfrom \$2\.00.*at the fab\$16\.84.*for 5 boards\$1\.82/);
+  assert.match(await said(), /published prices of 22 December 2026\. Shipping and taxes are not in it/);
+  if (shots) await page.locator(".order-card").screenshot({ path: join(shots, "making.png") });
+  await page.click("[data-act='quote']");
+  assert.deepEqual((await page.evaluate(() => window.calls)).at(-1), ["open_quote", {}]);
+  await page.evaluate((s) => window.pushState(s), { ...base, order: { ...order, making: { ...making, bare: null, open: true } } });
+  assert.match(await said(), /from \$20\.66.*5 bare boardsask for the price/);
+  await page.close();
+});
+
 await test("the order in the strip: one line", async () => {
   const page = await open({ ...base, order: fixture("order-done.json") }, 400, 1000);
   assert.equal(await page.isVisible(".order-card"), false);
-  assert.equal(await page.textContent(".side-order-line"), "One board: $53.74 · 5 short on stock · fab package ready");
+  assert.equal(await page.textContent(".side-order-line"), "Parts of one board: $53.74 · 5 short on stock · fab package ready");
   if (shots) await page.screenshot({ path: join(shots, "side-order.png"), fullPage: true });
   await page.close();
 });
@@ -801,7 +818,7 @@ await test("a part no shop has is said, not counted as in stock", async () => {
   assert.match(text, /The rest are in stock for 100 boards\./);
   assert.doesNotMatch(text, /Every part/);
   await page.setViewportSize({ width: 400, height: 1000 });
-  assert.equal(await page.textContent(".side-order-line"), "One board: $53.74 · J1 not found · fab package ready");
+  assert.equal(await page.textContent(".side-order-line"), "Parts of one board: $53.74 · J1 not found · fab package ready");
   await page.close();
 });
 

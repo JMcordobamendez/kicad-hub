@@ -171,6 +171,9 @@ h1, h2 { font-family: var(--display); font-weight: 700; margin: 0; }
 .short-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 14px; padding: 7px 0;
   border-top: 2px dashed var(--tag-dash); font-size: 14px; }
 .short-row .mono { font-size: 13px; }
+.making { display: flex; flex-direction: column; gap: 12px; padding-top: 16px; border-top: 2px dashed var(--tag-dash); }
+.making h3 { margin: 0; font-size: 18px; }
+.making .tag-pill { align-self: flex-start; }
 .package { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px;
   padding-top: 12px; border-top: 2px dashed var(--tag-dash); font-size: 14px; }
 .package .mono { font-size: 13px; overflow-wrap: anywhere; }
