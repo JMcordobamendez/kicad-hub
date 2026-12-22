@@ -59,6 +59,7 @@ app/
   src-tauri/           the core (Rust, Tauri 2): settings, watching, running the engine
   python/              show_in_kicad.py: selects a row's items in KiCad (kicad-python)
   tests/ui.test.mjs    tests of the page in Chromium, with a stand-in core
+  tests/windows/       the installed app and KiCad together, on a real Windows
   icon.svg             the app's icon (src-tauri/icons/ is made from it)
 ```
 
@@ -90,6 +91,12 @@ cargo test --manifest-path app/src-tauri/Cargo.toml                  # the core
 
 `--shots DIR` saves a screenshot of every screen in both layouts and every theme. CI runs
 both (`app` job in `.github/workflows/test.yml`).
+
+**The app and KiCad together, on a real Windows** (`tests/windows/real.mjs`): installs the
+installer and KiCad on a GitHub machine, opens both on the example board and goes the whole
+round, from the first check to choosing between two people's boards. Run it before a
+release: *Actions → Windows, for real → Run workflow* (about 20 minutes; the screenshots
+are the run's artifact). Signing in to GitHub is not part of it.
 
 ## The Windows installer
 

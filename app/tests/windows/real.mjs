@@ -129,8 +129,8 @@ try {
 f.position = Vector2.from_xy(f.position.x + 1500000, f.position.y)
 b.update_items(f)
 b.save()
-print(f.reference_field.text.value)`);
-    console.log(`     moved ${moved}`);
+print(f.reference_field.text.value, f.position.x / 1e6, f.position.y / 1e6)`).split(" ");
+    console.log(`     moved ${moved.join(" ")}`);
     await until("the change in the app", () => page.isVisible(".versions [data-see='saved']"), 120);
     await settled();
     assert.deepEqual(status().versions.changed.map((f) => f.what).filter((w) => w === "Board"), ["Board"]);
@@ -140,7 +140,13 @@ print(f.reference_field.text.value)`);
     assert.ok(await page.isVisible(".sheet"), await page.textContent("#changes"));
     const pages = await page.$$eval(".changes-pages button", (b) => b.map((x) => x.textContent.replace(/\s+/g, " ").trim()));
     console.log(`     ${((Date.now() - started) / 1000).toFixed(1)} s: ${pages.join(" · ")}`);
-    assert.ok(pages.length);
+    assert.match(pages[0], /^Top copper/);
+    // the frames are where the part was moved, not around the whole board
+    const [, x, y] = moved.map(Number);
+    const frames = await page.$$eval(".sheet .places rect", (all) => all.map((r) => ["x", "y", "width", "height"].map((a) => +r.getAttribute(a))));
+    console.log(`     frames: ${frames.map((f) => f.join(" ")).join(" · ")}`);
+    const its = frames.find(([fx, fy, w, h]) => fx <= x && x <= fx + w && fy <= y && y <= fy + h);
+    assert.ok(its && its[2] < 15 && its[3] < 15, `no small frame around ${moved.join(" ")}`);
     await page.screenshot({ path: join(shots, "4-see-what-changed.png") });
     await page.keyboard.press("Escape");
   });
