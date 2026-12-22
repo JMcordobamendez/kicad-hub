@@ -49,6 +49,10 @@ other: removed in red, added in green, the same in grey, for each schematic shee
 board layer that changed, with zoom and "Next place". Also what others sent before an
 Update, and both sides before keeping one (`kicad_hub.py changes`, `ui/changes.js`).
 
+**Earlier versions** lists those of the board. "Go back to this one" saves the schematic, the
+board and their libraries as they were then as one version more, after saving what was not
+saved: nothing is lost, and coming back is the same button.
+
 Whatever touches the versions waits for the check under way instead of asking to try again,
 and each check starts by bringing the versions up to date (`kicad_hub.py versions`, a second,
 no KiCad): the page never contradicts for twenty seconds what the user has just done.

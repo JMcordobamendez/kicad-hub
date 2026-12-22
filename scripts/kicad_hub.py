@@ -1051,6 +1051,8 @@ def versions(name, reports, folder="."):
     changed, paths = plain.changed_files(porcelain, name), board_paths(folder)
     info["changed"] = [f for f in changed if of_the_board(f["path"], paths)]
     info["others"] = len(changed) - len(info["changed"])
+    info["paths"] = paths  # from the top of the repository, for going back to a version
+    info["history"] = history(name, paths) if head else []
     # branches and GitHub, for Start a change, Send for review, Update and Accept change
     branch = _git_out("rev-parse", "--abbrev-ref", "HEAD") if head else ""
     info["branch"] = "" if branch == "HEAD" else branch
@@ -1085,6 +1087,28 @@ def versions(name, reports, folder="."):
         added, removed, changed = plain.bom_changes(saved, current)
         info["bom"] = {"added": added, "removed": removed, "changed": changed}
     return info
+
+
+# What going back to a version brings back: the design, not the firmware or the notes beside it
+DESIGN = re.compile(r"(\.kicad_(pro|sch|pcb|sym|mod|dru|wks)|\.(step|stp|wrl)|(^|/)(sym|fp)-lib-table)$", re.I)
+HISTORY = 100
+
+
+def history(name, paths):
+    """The versions of the board, the newest first: [{"id", "message", "date", "who", "what"}].
+    Only those that changed its design (see DESIGN); what: its files, in plain words."""
+    top = _git_out("rev-parse", "--show-toplevel") or "."
+    out = _git_out("-C", top, "--literal-pathspecs", "log", f"-{HISTORY * 2}", "--no-merges", "--no-renames", "--name-only",
+                   "-z", "--format=%x01%H%x02%s%x02%cI%x02%an%x02", "HEAD", "--", *([] if "" in paths else paths))
+    found = []
+    for entry in out.split("\x01")[1:]:
+        commit, message, date, who, files = entry.split("\x02", 4)
+        files = [p for p in (f.strip("\n") for f in files.split("\0")) if p and DESIGN.search(p)
+                 and not plain.NEVER_SAVED.search(p) and of_the_board(p, paths)]
+        if files:
+            found.append({"id": commit, "message": message, "date": date, "who": who,
+                          "what": list(dict.fromkeys(plain.file_kind(p, name) for p in files))})
+    return found[:HISTORY]
 
 
 def github_checks(top):
@@ -1184,9 +1208,15 @@ def drawings(k, kind, folder, name, files, out):
     return {stem: pages[stem] for stem in main_first}
 
 
+def compared(what):
+    if what in ("saved", "incoming", "conflict") or re.fullmatch(r"since:[0-9a-f]{7,64}", what):
+        return what
+    raise argparse.ArgumentTypeError(f"saved, incoming, conflict or since:<commit>, not {what!r}")
+
+
 def compared_versions(what):
     """(before, after) to compare, as commits; after is None for the files as they are now.
-    saved: since the last version. incoming: what others changed on GitHub since both sides
+    saved: since the last version. since:<commit>: since that one. incoming: what others changed on GitHub since both sides
     were the same (as of the last fetch). conflict: this side and the other one."""
     commit = lambda ref: _git_out("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")  # noqa: E731
     head = commit("HEAD")
@@ -1194,6 +1224,11 @@ def compared_versions(what):
         raise StepError("There is no saved version to compare with yet.")
     if what == "saved":
         return head, None
+    if what.startswith("since:"):
+        then = commit(what[len("since:"):])
+        if not then:
+            raise StepError("That version is not on this computer.")
+        return then, None
     if what == "conflict":
         other = commit("MERGE_HEAD")
         if not other:
@@ -1620,8 +1655,8 @@ def main(argv=None):
     add_common(u)
     u.set_defaults(func=cmd_versions)
     w = sub.add_parser("changes", help="what changed in the schematic and the board, drawn, in <out>/changes.json")
-    w.add_argument("what", nargs="?", default="saved", choices=("saved", "incoming", "conflict"),
-                   help="saved: since the last version (commit) | incoming: by others, on GitHub | conflict: both "
+    w.add_argument("what", nargs="?", default="saved", type=compared,
+                   help="saved: since the last version (commit) | since:<commit>: since an earlier one | incoming: by others, on GitHub | conflict: both "
                         "sides of an unfinished update")
     add_common(w)
     w.set_defaults(func=cmd_changes)

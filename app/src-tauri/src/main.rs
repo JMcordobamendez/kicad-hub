@@ -1014,6 +1014,59 @@ fn in_the_way(e: String) -> String {
     e
 }
 
+/// The files that going back to a version changes: the design's (kicad_hub.py's DESIGN), in
+/// the board's folders. Firmware, documents and .github stay as they are.
+fn design_since(work: &Path, id: &str, paths: &[String]) -> Result<Vec<String>, String> {
+    let mut args = vec!["diff", "--name-only", "--no-renames", "-z", id, "HEAD", "--"];
+    if !paths.iter().any(|p| p.is_empty()) {
+        args.extend(paths.iter().map(String::as_str));
+    }
+    let design = |p: &str| {
+        let name = p.rsplit('/').next().unwrap_or(p).to_lowercase();
+        let ext = name.rsplit_once('.').map_or("", |x| x.1);
+        matches!(name.as_str(), "sym-lib-table" | "fp-lib-table")
+            || matches!(ext, "kicad_pro" | "kicad_sch" | "kicad_pcb" | "kicad_sym" | "kicad_mod" | "kicad_dru" | "kicad_wks"
+                             | "step" | "stp" | "wrl")
+    };
+    let hidden = |p: &str| p.split('/').any(|c| c.starts_with('.') || c.ends_with("-backups"));
+    Ok(git(work, &args)?.split('\0').filter(|p| !p.is_empty() && design(p) && !hidden(p)).map(str::to_string).collect())
+}
+
+/// Go back to a version: the design as it was then, saved as a version more. Nothing is lost:
+/// what was not saved is first saved as a version of its own, and those in between stay.
+fn go_back(project: &Project, id: &str, anyway: bool) -> Result<String, String> {
+    let v = versions_of(project);
+    let list = v.get("history").and_then(Value::as_array).cloned().unwrap_or_default();
+    let version = list.iter().find(|h| text(h, "id") == id).ok_or("That version is not in the list any more.")?;
+    let work = Path::new(&project.work);
+    if exists(work, "MERGE_HEAD") {
+        return Err("Finish the update first: choose which files to keep.".into());
+    }
+    let paths: Vec<String> = v.get("paths").and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    if paths.is_empty() {
+        return Err("Wait for the check to finish, then try again.".into());
+    }
+    identity(work, None, None).map_err(|_| "Save a version first: it asks for your name, which each version keeps.")?;
+    if design_since(work, id, &paths)?.is_empty() && !unsaved(&v) {
+        return Ok("The board is already as it was then.".into());
+    }
+    ask_to_close(project, anyway)?;
+    let message = text(version, "message");
+    let kept = unsaved(&v);
+    if kept {
+        save(project, &format!("Before going back to: {message}"), None, None)?;
+    }
+    let files = design_since(work, id, &paths)?;
+    if !files.is_empty() {
+        // a file that was not there then goes away (it stays in the versions after)
+        git_paths(work, &["restore", &format!("--source={id}"), "--staged", "--worktree"], &files)?;
+        git_paths(work, &["commit", "-q", "-m", &format!("Back to: {message}")], &files)?;
+    }
+    let also = if kept { " What you had not saved is in the list too." } else { "" };
+    Ok(format!("The board is as it was in \"{message}\".{also} {REOPEN}"))
+}
+
 /// What the page looks for in an error, to ask instead of showing it (as "identity:").
 const KICAD_OPEN: &str = "kicad-open:";
 
@@ -1320,6 +1373,11 @@ async fn back_to_main(app: AppHandle, shared: State<'_, Shared>, anyway: Option<
     version_action(app, shared.inner().clone(), move |p| back_to_default(p, anyway.unwrap_or(false))).await
 }
 
+#[tauri::command]
+async fn go_back_to(app: AppHandle, shared: State<'_, Shared>, id: String, anyway: Option<bool>) -> Result<Shown, String> {
+    version_action(app, shared.inner().clone(), move |p| go_back(p, &id, anyway.unwrap_or(false))).await
+}
+
 /// The Parts view's drawing: the board and the grouped BOM, from the last check.
 #[tauri::command]
 fn get_board(shared: State<Shared>) -> Option<Value> {
@@ -1550,7 +1608,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![get_state, choose_project, choose_offered, open_github, check_now, prepare_order, open_package, save_version,
                                                  keep_versions, new_change, send_review, update_project,
-                                                 keep_sides, back_to_main, new_repository, connect_github, add_checks, open_review, get_board, see_changes, show_footprints,
+                                                 keep_sides, back_to_main, go_back_to, new_repository, connect_github, add_checks, open_review, get_board, see_changes, show_footprints,
                                                  set_theme,
                                                  set_mode, show_in_kicad])
         .run(tauri::generate_context!())
@@ -2031,6 +2089,55 @@ mod tests {
         assert_eq!(said["projects"][0], serde_json::json!({"name": "board", "folder": "Luz de noche"}));
         assert!(several(&dir.join("Riego")).is_empty()); // just one: opened
         assert_eq!(resolve(pros[1].parent().unwrap()).unwrap().name, "board");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn going_back_to_a_version_loses_nothing() {
+        let dir = tmp("goback");
+        let p = project_in(&dir);
+        start_versions(&p, Some("Ana".into()), Some("ana@example.com".into())).unwrap();
+        let p = resolve(&dir).unwrap();
+        let first = git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        let old = fs::read_to_string(dir.join("riego.kicad_pcb")).unwrap();
+        // later: the board changed, a sheet and a workflow added, and the firmware
+        fs::write(dir.join("riego.kicad_pcb"), "(kicad_pcb (later))").unwrap();
+        fs::write(dir.join("Power [2].kicad_sch"), "(kicad_sch)").unwrap();
+        fs::create_dir_all(dir.join(".github/workflows")).unwrap();
+        fs::write(dir.join(".github/workflows/kicad.yml"), "on: push").unwrap();
+        fs::write(dir.join("main.c"), "int main;").unwrap();
+        git(&dir, &["add", "-A"]).unwrap();
+        git(&dir, &["commit", "-qm", "Later"]).unwrap();
+        let later = git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        // and something not saved
+        fs::write(dir.join("riego.kicad_pcb"), "(kicad_pcb (unsaved))").unwrap();
+        let state = |changed: Value| {
+            let history = serde_json::json!([{"id": later, "message": "Later"}, {"id": first, "message": "First version"}]);
+            let status = serde_json::json!({"versions": {"paths": [""], "history": history, "changed": changed}});
+            fs::write(dir.join(OUT).join("status.json"), status.to_string()).unwrap();
+        };
+        fs::create_dir_all(dir.join(OUT)).unwrap();
+        state(serde_json::json!([{"path": "riego.kicad_pcb"}]));
+        assert!(go_back(&p, "--help", false).is_err()); // only what is in the list
+        fs::write(dir.join("~riego.kicad_pcb.lck"), "").unwrap();
+        assert!(go_back(&p, &first, false).unwrap_err().starts_with(KICAD_OPEN));
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]).unwrap(), later); // nothing done yet
+        fs::remove_file(dir.join("~riego.kicad_pcb.lck")).unwrap();
+
+        let said = go_back(&p, &first, false).unwrap();
+        assert!(said.contains("First version") && said.contains("in the list too"), "{said}");
+        assert_eq!(fs::read_to_string(dir.join("riego.kicad_pcb")).unwrap(), old);
+        assert!(!dir.join("Power [2].kicad_sch").exists());
+        assert!(dir.join(".github/workflows/kicad.yml").exists() && dir.join("main.c").exists());
+        assert_eq!(git(&dir, &["log", "--format=%s"]).unwrap(),
+                   "Back to: First version\nBefore going back to: First version\nLater\nFirst version");
+        assert_eq!(git(&dir, &["show", "HEAD~1:riego.kicad_pcb"]).unwrap(), "(kicad_pcb (unsaved))");
+        // and there again
+        state(serde_json::json!([]));
+        assert!(go_back(&p, &first, false).unwrap().contains("already"));
+        go_back(&p, &later, false).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("riego.kicad_pcb")).unwrap(), "(kicad_pcb (later))");
+        assert!(dir.join("Power [2].kicad_sch").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 

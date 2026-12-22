@@ -797,6 +797,13 @@ Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per P
       Parts: a wide board goes over the list and stays in view, and names are never cut in
       the middle of a word. Theme is a small button. The keyboard: every render keeps the
       focus, Tab stays inside a dialog, and closing it goes back to what opened it
+- [x] **Go back to an earlier version** (in review, 2026-12-22; owner: "haz las mejoras
+      propuestas menos la 5", four of the five proposed: this, how to fix each error, the real
+      cost and Spanish; not signing the installer). "Earlier versions" in Versions: each one
+      with what changed since (`changes since:<commit>`) and "Go back to this one", which
+      saves the design as it was then as one version more. What was not saved is saved first,
+      so nothing is ever lost and no question about it is asked. Only the design's files
+      (`DESIGN`): not the firmware, the documents or `.github`. Tried in the real app
 - [x] **A board made with it, as a newcomer would** (in review, #85, 2026-12-22; owner: "hazte
       un proyectillo casero de una PCB básica usando la herramienta, para depurarla como lo
       haría un humano"). A USB-C night light of 13 parts, KiCad 10.0.4, with a beginner's
@@ -1067,7 +1074,9 @@ end-of-life data (paid sources), MCAD plugins, PLM integration.
   `kicad-cli` and our own scripts. CI may keep KiBot. Until then "`kicad-cli` first,
   KiBot for the rest" stands.
 - **Five actions, not a git client** (2026-11-17): phase 7D adds save version, start a
-  change, send for review, update and accept change. History, undo, stash and the rest
+  change, send for review, update and accept change. *The list of versions and going back
+  to one: added on 2026-12-22, a tool that keeps versions "worth going back to" and can't go
+  back is half a tool.* Undo, stash and the rest
   stay in GitHub Desktop or in KiCad ("reuse existing tools"; each feature costs more
   than the last, as with the viewer).
 - **`project-dir` optional** (2026-11-17): a board repository's workflow needs no
