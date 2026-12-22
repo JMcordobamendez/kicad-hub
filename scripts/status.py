@@ -538,6 +538,26 @@ def violation_rows(area, table, violations, index, refs, blocking_errors=True, s
     return rows
 
 
+def once(rows):
+    """Rows that read exactly the same, as one: three lines with "A power net has no source"
+    say no more than one, and nobody can tell them apart."""
+    alike = {}
+    for r in rows:
+        alike.setdefault((r["area"], r["kind"], r["blocking"], r["title"], r["detail"]), []).append(r)
+    out = []
+    for (area, kind, blocking, title, detail), same in alike.items():
+        if len(same) == 1:
+            out += same
+            continue
+        n = sum(r["count"] for r in same)
+        named = all(r["refs"] for r in same)  # a name of only some of the places would mislead
+        one = row(area, kind, blocking, f"{title} ({n} places)", detail,
+                  [ref for r in same for ref in r["refs"]] if named else [], [i for r in same for i in r["select"]],
+                  [f for r in same for f in r["footprints"]], n=n)
+        out.append({**same[0], **one})
+    return out
+
+
 GAPS = {"clearance", "copper_edge_clearance", "edge_clearance", "hole_clearance", "hole_to_hole",
         "courtyard_clearance", "silk_clearance", "silk_overlap", "silk_edge_clearance", "silk_board_edge_clearance",
         "diff_pair_gap_out_of_range"}
@@ -685,9 +705,17 @@ def datasheet_rows(head, found, index, optional=DATASHEET_OPTIONAL, links=None):
                         "Their Datasheet field is empty in the schematic.", missing, fps=[fp(r) for r in missing],
                         n=len(missing)))
     else:
+        alike = {}  # the same part several times is one datasheet to find
         for ref in missing:
-            rows.append(row("datasheets", "no_datasheet", False, f"{ref} ({_value(head[ref])}) has no datasheet",
-                            "The Datasheet field is empty in the schematic.", [ref], fps=[fp(ref)]))
+            r = head[ref]
+            alike.setdefault((_value(r), (r.get("Footprint") or "").strip()), []).append(ref)
+        for (value, _), refs in alike.items():
+            one = len(refs) == 1
+            names = refs[0] if one else f"{', '.join(refs[:-1])} and {refs[-1]}"
+            rows.append(row("datasheets", "no_datasheet", False,
+                            f"{names} ({value}) {'has' if one else 'have'} no datasheet",
+                            f"{'The' if one else 'Their'} Datasheet field is empty in the schematic.",
+                            refs, fps=[fp(r) for r in refs], n=len(refs)))
     for ref, why in broken:
         rows.append(row("datasheets", "broken_datasheet", False, f"The datasheet of {ref} can't be opened",
                         f"{why[0].upper() + why[1:]}.", [ref], fps=[fp(ref)]))
@@ -762,6 +790,7 @@ def build(project_dir, name, reports, base_ref="", required="Footprint,Datasheet
     rows += part_rows(head, required, index, check_caps)
     if "Datasheet" in required:
         rows += datasheet_rows(head, datasheets, index, optional, links)
+    rows = once(rows)
     rows.sort(key=lambda r: (not r["blocking"], ORDER.index(r["area"])))
 
     fitted = sum(1 for r in head.values() if blank(r.get("DNP")))
@@ -790,7 +819,8 @@ def build(project_dir, name, reports, base_ref="", required="Footprint,Datasheet
             note = notes["parts"] + (f" · {_note(area, mine)}" if mine else "")
         else:
             note = _note(area, mine) if mine else notes[area] if checked[area] else "not checked"
-        indicators.append({"id": area, "label": LABELS[area], "state": state, "count": len(mine), "note": note})
+        stop = sum(1 for r in mine if r["blocking"])  # with errors, the number is theirs, as in the headline
+        indicators.append({"id": area, "label": LABELS[area], "state": state, "count": stop or len(mine), "note": note})
     errors = sum(1 for r in rows if r["blocking"])
     return {
         "version": VERSION,
@@ -815,7 +845,8 @@ def _note(area, rows):
         refs = [ref for r in missing for ref in r["refs"]]
         if len(refs) == 1 and len(rows) == 1:
             return f"{refs[0]} is missing one"
-        return f"{len(refs)} missing" + (f", {n - len(missing)} broken" if n > len(missing) else "")
+        lacking = f"missing for {len(refs)} parts" if len(refs) > len(missing) else f"{len(refs)} missing"
+        return lacking + (f", {n - len(missing)} broken" if n > len(missing) else "")
     if area == "sync":
         return f"{n} {plural(n, 'difference')} with the schematic"
     errors = sum(1 for r in rows if r["blocking"])

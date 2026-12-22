@@ -788,6 +788,30 @@ Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per P
       Not covered: signing in to GitHub (a local repository stood in for it) and the
       owner's own PC. Seen there: when KiCad fills the copper zones again, small changes all
       over the board join into one frame almost as big as the board (fixed, next item)
+- [x] **The page, reviewed by using it** (in review, 2026-12-22; owner's yes to all of it).
+      Versions is a section beside Status and Parts, also in the strip (it was at the bottom
+      of Status, four screens down on a board with errors); the list is two, "Fix before
+      ordering" and "To tidy up"; errors have a colour of their own (two more variables per
+      theme) besides the square pad; rows that read the same are one ("… (3 places)",
+      `status.once`), and a pad with errors counts only the errors, as the headline does.
+      Parts: a wide board goes over the list and stays in view, and names are never cut in
+      the middle of a word. Theme is a small button. The keyboard: every render keeps the
+      focus, Tab stays inside a dialog, and closing it goes back to what opened it
+- [x] **A board made with it, as a newcomer would** (in review, #85, 2026-12-22; owner: "hazte
+      un proyectillo casero de una PCB básica usando la herramienta, para depurarla como lo
+      haría un humano"). A USB-C night light of 13 parts, KiCad 10.0.4, with a beginner's
+      mistakes (CC2 unconnected, a track forgotten, no part numbers), used through the real
+      app with clicks and keys: from the welcome screen to a change sent for review. What
+      stumbled, and is fixed: "Every part is in stock" with a connector that no shop had;
+      twenty seconds of the page contradicting what was just done ("Version saved" beside
+      "This folder doesn't keep versions yet"): `kicad_hub.py versions` runs before each
+      check; "Wait for the check to finish" when saving: the app waits by itself; a folder
+      with several projects now offers them; frames around texts nobody touched (KiCad draws
+      some symbols twice, in one version and not in the next) and around a via added on a
+      zone, where nothing was seen (now a ring); the answer of an action pushed the page
+      down under the pointer and never left; Enter and Ctrl+Enter in the save dialog; the
+      same part without a datasheet, one row; Open on GitHub, and no Send with nothing to
+      send. Not tried: KiCad's own window, and the real GitHub
 - [x] **Frames where the change is** (#81, for v1.8.1, 2026-12-22; owner: "arregla el recuadro").
       Reproduced with KiCad 10.0.4 on the example: C25 moved 1.5 mm and the zones filled
       again gave one frame of 55 x 26 mm on six layers. KiCad draws the arcs of a zone with

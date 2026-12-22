@@ -16,6 +16,9 @@ Windows Server machine with KiCad 10; not yet on many people's PCs.
 bottom) beside the BOM grouped by part. Point at a line and its parts light up on the
 board; click a part to find its line; tick lines as placed when assembling by hand.
 
+**Versions** has its own section, in both layouts: what is saved on this computer, the change
+you are on and what is on GitHub, each with its buttons.
+
 **Save version** keeps a version of the project (a git commit) with a sentence of what
 changed: the window lists the files changed since the last version, in plain words, and
 the parts added, removed or changed. A folder that is not a git repository yet gets
@@ -46,10 +49,14 @@ other: removed in red, added in green, the same in grey, for each schematic shee
 board layer that changed, with zoom and "Next place". Also what others sent before an
 Update, and both sides before keeping one (`kicad_hub.py changes`, `ui/changes.js`).
 
+Whatever touches the versions waits for the check under way instead of asking to try again,
+and each check starts by bringing the versions up to date (`kicad_hub.py versions`, a second,
+no KiCad): the page never contradicts for twenty seconds what the user has just done.
+
 **Prepare the order** runs the slow steps (`kicad_hub.py run --skip portal`: datasheet
 links, prices and stock, the fab package, requirements, report; about three minutes on a
-large board) and shows the cost per board for each batch, the parts short on stock, the
-fab package and what to check before ordering (`.kicad-hub/order.json`).
+large board) and shows the cost per board for each batch, the parts no shop has, the parts
+short on stock, the fab package and what to check before ordering (`.kicad-hub/order.json`).
 
 **Show in KiCad** selects a row's items on the board open in KiCad and zooms to them
 (`python/show_in_kicad.py`, with kicad-python, which the installer bundles). KiCad must
@@ -61,7 +68,7 @@ ticked.
 ```
 app/
   ui/                  the page: index.html, app.js, app.css, fonts.css
-    themes/            one file per theme, the 18 colours of each
+    themes/            one file per theme, the 18 colours of each and the errors' two
     fonts/             Bricolage Grotesque, Figtree, DM Mono (SIL OFL 1.1), bundled
   src-tauri/           the core (Rust, Tauri 2): settings, watching, running the engine
   python/              show_in_kicad.py: selects a row's items in KiCad (kicad-python)

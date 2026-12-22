@@ -231,14 +231,16 @@ def compare(before, after, cell=None, near=0.0):
     the same, else {"box", "same", "gone", "new", "areas"}. `cell` and `near`: see areas()."""
     old_box, old = pieces(before) if before else (None, [])
     new_box, new = pieces(after) if after else (None, [])
-    a, b = collections.Counter(old), collections.Counter(new)
-    gone, come = list((a - b).elements()), list((b - a).elements())
+    # Each piece once: KiCad draws some symbols twice, one over the other, in one version and
+    # not in the next
+    old, new = dict.fromkeys(old), dict.fromkeys(new)
+    gone, come = [p for p in old if p not in new], [p for p in new if p not in old]
     if not gone and not come and before and after:
         return None
     box = new_box or old_box
     if old_box and new_box:  # a larger sheet of paper since
         box = (0.0, 0.0, max(old_box[2], new_box[2]), max(old_box[3], new_box[3]))
-    return {"box": [round(v, 2) for v in box], "same": markup((a & b).elements()), "gone": markup(gone),
+    return {"box": [round(v, 2) for v in box], "same": markup(p for p in old if p in new), "gone": markup(gone),
             "new": markup(come), "areas": areas(gone, come, cell or max(box[2], box[3], 1.0) / 100, near)}
 
 

@@ -18,7 +18,7 @@ function changesText() {
 
 async function openChanges(what, who) {
   const mine = changes = { what, who: who && who !== "You" ? who : "", busy: true, pages: [], page: 0, show: "both", box: null, place: -1 };
-  changesFrom = document.activeElement;
+  changesFrom = whereFocus(document.getElementById("app"));
   renderChanges();
   try {
     const r = await core.invoke("see_changes", { what });
@@ -38,7 +38,7 @@ async function openChanges(what, who) {
 function closeChanges() {
   changes = null;
   renderChanges();
-  if (changesFrom && changesFrom.isConnected) changesFrom.focus();
+  if (changesFrom) goTo(document.getElementById("app"), changesFrom);
 }
 
 /** The part of the page with every change, with some air around it. */
@@ -55,6 +55,10 @@ function around([x, y, w, h], page) {
   return [x + w / 2 - nw / 2, y + h / 2 - nh / 2, nw, nh];
 }
 
+/** The vias and round pads, drawn again as a ring over the rest: one more on a copper zone
+    is copper over copper, and its frame looked empty. */
+const rounds = (drawing) => (drawing.match(/<circle class="f"[^>]*>/g) || []).join("").replace(/class="f"/g, 'class="ring"');
+
 function changesDrawing(page) {
   const [x, y, w, h] = page.box;
   const line = Math.max(w, h) / 1400;
@@ -66,6 +70,7 @@ function changesDrawing(page) {
     <g class="new"><g id="ch-new">${page.new}</g></g>
     <g class="same overlap" mask="url(#ch-mask)"><use href="#ch-new"/></g>
     <g class="same">${page.same}</g>
+    ${page.kind === "pcb" ? `<g class="gone rings">${rounds(page.gone)}</g><g class="new rings">${rounds(page.new)}</g>` : ""}
     <g class="places" stroke-width="${line * 1.5}">${page.areas.map((a) =>
       `<rect x="${a[0]}" y="${a[1]}" width="${a[2]}" height="${a[3]}" rx="${line * 4}"/>`).join("")}</g>
   </svg>`;
@@ -79,6 +84,7 @@ function refilledNote() {
 
 function renderChanges() {
   changesBox.hidden = !changes;
+  document.getElementById("app").inert = !!changes;
   if (!changes) { changesBox.innerHTML = ""; return; }
   const text = changesText(), page = changes.pages[changes.page];
   let body;
@@ -103,6 +109,7 @@ function renderChanges() {
       ${page ? `<p class="changes-key"><span class="key-gone">${esc(text.gone || "Removed")}</span>
         <span class="key-new">${esc(text.new || "Added")}</span><span class="key-same">The same</span></p>` : ""}
       <button type="button" class="pill" data-ch="close">Close</button></div>${body}`;
+  changesBox.querySelector("[data-ch='close']").focus({ preventScroll: true });
 }
 
 function showBox(box) {
