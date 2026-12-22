@@ -6,8 +6,8 @@
 //   node app/tests/windows/real.mjs <folder for the screenshots>
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright";
 
@@ -64,7 +64,12 @@ function openKiCad() {
 mkdirSync(root, { recursive: true });
 execFileSync("git", ["init", "-q", "--bare", "-b", "main", github]);
 execFileSync("git", ["clone", "-q", github, mine], { stdio: "ignore" });
-cpSync("examples/royalblue54l-feather", join(mine, "hw"), { recursive: true });
+for (const f of readdirSync("examples/royalblue54l-feather", { recursive: true, withFileTypes: true })) { // cpSync loses the ñ
+  if (!f.isFile()) continue;
+  const from = join(f.parentPath, f.name), to = join(mine, "hw", relative("examples/royalblue54l-feather", from));
+  mkdirSync(dirname(to), { recursive: true });
+  copyFileSync(from, to);
+}
 for (const [k, v] of [["user.name", "Josemi"], ["user.email", "me@example.com"]]) git(mine, "config", k, v);
 git(mine, "switch", "-q", "-C", "main");
 git(mine, "add", "-A");
