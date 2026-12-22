@@ -797,6 +797,13 @@ Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per P
       Parts: a wide board goes over the list and stays in view, and names are never cut in
       the middle of a word. Theme is a small button. The keyboard: every render keeps the
       focus, Tab stays inside a dialog, and closing it goes back to what opened it
+- [x] **What it really costs** (in review, 2026-12-22). The card gave the price of the parts
+      under "What it costs to build", which made a board look like $1.57. Now it says they
+      are the parts, and adds having 5 boards made, with the parts soldered by the fab or by
+      you (`scripts/making.py`). Decided: only JLCPCB's **published** prices, in
+      `fab-profiles/jlcpcb/prices.json` with their pages and the day they were read; what it
+      does not publish (boards over 100 × 100 mm or of 6 layers, shipping, taxes) is said, not
+      guessed, and a button opens its quote. When the prices change, only that file does
 - [x] **Go back to an earlier version** (in review, 2026-12-22; owner: "haz las mejoras
       propuestas menos la 5", four of the five proposed: this, how to fix each error, the real
       cost and Spanish; not signing the installer). "Earlier versions" in Versions: each one

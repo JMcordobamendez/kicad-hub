@@ -184,6 +184,20 @@ function words(n) {
   return ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"][n] || String(n);
 }
 
+/** Having it made by a fab, about: the engine's estimate from the published prices. */
+function makingPart(m) {
+  const about = (value) => `${m.open ? "from" : "about"} ${money(m, value)}`;
+  const line = (what, price) => `<div class="short-row"><span>${what}</span><span>${price}</span></div>`;
+  return `<div class="making" role="group" aria-labelledby="making"><h3 id="making">Having it made: ${m.boards} boards</h3>
+    <div class="prices"><div class="price"><span class="amount">${esc(about(m.total))}</span><span class="what">with the parts soldered</span></div>
+      <div class="price"><span class="amount">${esc(about(m.by_hand))}</span><span class="what">if you solder them</span></div></div>
+    <div class="short">${line(`${m.boards} bare boards`, m.bare === null ? "ask for the price" : `from ${esc(money(m, m.bare))}`)}
+      ${line("Soldering the parts at the fab", esc(money(m, m.placing)))}${line(`The parts for ${m.boards} boards`, esc(money(m, m.parts)))}</div>
+    ${m.notes.map((n) => `<p class="tag-note">${esc(n)}</p>`).join("")}
+    <p class="tag-note">An estimate with ${esc(m.fab)}'s published prices of ${esc(m.date)}. Shipping and taxes are not in it, and can be more than the boards.</p>
+    <button type="button" class="pill tag-pill" data-act="quote">See the real price at ${esc(m.fab)}</button></div>`;
+}
+
 /** Why the order could not start, or why it stopped. */
 const orderTrouble = () => orderNote || (!state.ordering && state.order_problem) || "";
 
@@ -196,7 +210,7 @@ function orderCard() {
     const [first, ...more] = cost.batches;
     body += `<div class="prices">
       <div class="price big"><span class="amount">${esc(money(cost, first.each))}</span>
-        <span class="what">${first.boards === 1 ? "a single board" : `each, if you order ${first.boards}`}</span></div>
+        <span class="what">${first.boards === 1 ? "the parts of one board" : `each, if you order ${first.boards}`}</span></div>
       ${more.map((b) => `<div class="price"><span class="amount">${esc(money(cost, b.each))}</span>
         <span class="what">each, if you order ${b.boards}</span></div>`).join("")}</div>
       <p class="tag-note">${esc(cost.note)}</p>`;
@@ -214,6 +228,7 @@ function orderCard() {
     } else if (o.short_for) {
       body += `<p class="tag-note">${unknown.length ? "The rest are" : "Every part is"} in stock for ${esc(o.short_for)} boards.</p>`;
     }
+    if (o.making) body += makingPart(o.making);
   } else if (o && !busy) {
     body += `<p class="tag-note">No prices this time: the suppliers did not answer.</p>`;
   }
@@ -241,7 +256,7 @@ function orderCard() {
     ? `<button type="button" class="pill primary" disabled>Preparing…</button><p class="tag-note working" role="status">${esc(stepText(state.ordering))}</p>`
     : `<button type="button" class="pill primary" data-act="order" ${state.checking ? "disabled" : ""}>${o ? "Prepare again" : "Prepare the order"}</button>
        <p class="tag-note">${esc(when || "One to three minutes: it opens the datasheet links, gets prices and stock, and makes the Gerbers and the shopping list.")}</p>`;
-  return `<section class="order-card" aria-labelledby="cost"><h2 id="cost">What it costs to build</h2>
+  return `<section class="order-card" aria-labelledby="cost"><h2 id="cost">What it costs</h2>
     ${!o && !busy ? `<p class="tag-note">Prices, stock and the fab package are not ready yet.</p>` : ""}
     ${body}${orderTrouble() ? `<p class="tag-note said bad">${esc(orderTrouble())}</p>` : ""}${button}</section>`;
 }
@@ -251,7 +266,7 @@ function sideOrder() {
   const busy = !!state.ordering;
   const cost = o && o.cost && o.cost.batches.length ? o.cost : null;
   const line = busy ? stepText(state.ordering)
-    : cost ? `${cost.batches[0].boards === 1 ? "One board" : `Each of ${cost.batches[0].boards}`}: ${money(cost, cost.batches[0].each)}`
+    : cost ? `${cost.batches[0].boards === 1 ? "Parts of one board" : `Parts, each of ${cost.batches[0].boards}`}: ${money(cost, cost.batches[0].each)}`
       + ((cost.unpriced || []).length ? ` · ${cost.unpriced.length === 1 ? `${cost.unpriced[0]} not found` : `${cost.unpriced.length} parts not found`}` : "")
       + (o.short && o.short.length ? ` · ${o.short.length} short on stock` : "") + (orderIsOld() ? " · board changed since: prepare again" : o.package ? " · fab package ready" : "")
     : "";
@@ -1092,6 +1107,7 @@ document.addEventListener("click", (ev) => {
     if (name === "keep_sides") keepSides(again); else versionAct(name, again);
   }
   else if (el.dataset.act === "package") orderAct("open_package");
+  else if (el.dataset.act === "quote") orderAct("open_quote");
   else if (el.dataset.act === "side") act("set_mode", { mode: "side" });
   else if (el.dataset.act === "full") act("set_mode", { mode: "full" });
   else if (el.classList.contains("show")) showInKiCad(el.dataset.id);

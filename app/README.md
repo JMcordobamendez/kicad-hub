@@ -49,6 +49,11 @@ other: removed in red, added in green, the same in grey, for each schematic shee
 board layer that changed, with zoom and "Next place". Also what others sent before an
 Update, and both sides before keeping one (`kicad_hub.py changes`, `ui/changes.js`).
 
+**What it costs** has two parts: the price of the parts for each batch, and an estimate of
+having 5 boards made, bare or with the parts soldered. The estimate uses the prices JLCPCB
+publishes ([prices.json](../fab-profiles/jlcpcb/prices.json), with the day they were read),
+without shipping or taxes; its quote page has the real one.
+
 **Earlier versions** lists those of the board. "Go back to this one" saves the schematic, the
 board and their libraries as they were then as one version more, after saving what was not
 saved: nothing is lost, and coming back is the same button.

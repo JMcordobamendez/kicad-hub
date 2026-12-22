@@ -1448,6 +1448,12 @@ fn open_github(shared: State<Shared>) -> Result<(), String> {
     open_url(&github)
 }
 
+/// The fab's own quote, where the real price is.
+#[tauri::command]
+fn open_quote() -> Result<(), String> {
+    open_url("https://cart.jlcpcb.com/quote")
+}
+
 #[tauri::command]
 fn open_package(shared: State<Shared>) -> Result<(), String> {
     let project = shared.lock().unwrap().project.clone().ok_or("Choose a project first.")?;
@@ -1606,7 +1612,7 @@ fn main() {
             listener(handle, shared.clone());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_state, choose_project, choose_offered, open_github, check_now, prepare_order, open_package, save_version,
+        .invoke_handler(tauri::generate_handler![get_state, choose_project, choose_offered, open_github, open_quote, check_now, prepare_order, open_package, save_version,
                                                  keep_versions, new_change, send_review, update_project,
                                                  keep_sides, back_to_main, go_back_to, new_repository, connect_github, add_checks, open_review, get_board, see_changes, show_footprints,
                                                  set_theme,

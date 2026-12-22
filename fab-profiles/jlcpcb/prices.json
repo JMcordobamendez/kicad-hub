@@ -1,0 +1,22 @@
+{
+ "fab": "JLCPCB",
+ "read_on": "2026-12-22",
+ "currency": "USD",
+ "sources": [
+  "https://jlcpcb.com/help/article/pcb-assembly-price (last updated on Oct 22, 2026)",
+  "https://jlcpcb.com/capabilities/pcb-assembly-capabilities",
+  "https://jlcpcb.com/ads/pcb-manufacturer-comparison"
+ ],
+ "bare": {"boards": 5, "max_mm": [100, 100], "max_layers": 4, "from": 2.00},
+ "economic": {
+  "max_boards": 50, "sides": 1, "layers": [2, 4, 6], "thickness_mm": [0.8, 1.6], "min_mm": [10, 10], "max_mm": [470, 500],
+  "setup": 8.18, "stencil": 1.53, "extended_part": 3.07
+ },
+ "standard": {
+  "min_mm": [70, 70],
+  "setup": [25.56, 51.12], "stencil": [8.21, 16.42], "part": 1.53
+ },
+ "smd_joint": 0.0016,
+ "hand_joint": 0.0164,
+ "hand_order": 3.58
+}
