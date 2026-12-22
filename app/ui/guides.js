@@ -138,7 +138,7 @@ function guideArt({ art, field = "C15850", was = "" }) {
 }
 
 /** A step's own marks: [X] a key, *…* a menu. The rest is text. */
-const stepHtml = (text) => esc(text).replace(/\[([^\]]+)\]/g, "<kbd>$1</kbd>").replace(/\*([^*]+)\*/g, "<b>$1</b>");
+const stepHtml = (text) => esc(tr(text)).replace(/\[([^\]]+)\]/g, "<kbd>$1</kbd>").replace(/\*([^*]+)\*/g, "<b>$1</b>");
 
 function guideHtml(item) {
   const guide = guideOf(item);

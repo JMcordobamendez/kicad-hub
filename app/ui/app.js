@@ -72,9 +72,11 @@ function themePicker(where) {
   const swatches = `<div class="swatches">${Object.entries(THEMES).map(([key, t]) => `
       <button type="button" class="swatch" data-theme="${key}" aria-label="${esc(t.name)} theme" title="${esc(t.name)}"
         aria-pressed="${key === current}">${dot(t)}</button>`).join("")}</div>`;
-  if (where === "welcome") return `<div class="themes"><span class="themes-label">Theme · <strong>${esc(THEMES[current].name)}</strong></span>${swatches}</div>`;
+  const other = language === "es" ? ["en", "English"] : ["es", "Español"];
+  const speak = `<button type="button" class="theme-button" data-language="${other[0]}" lang="${other[0]}" translate="no">${other[1]}</button>`;
+  if (where === "welcome") return `<div class="themes"><span class="themes-label">Theme · <strong>${esc(THEMES[current].name)}</strong></span>${swatches}${speak}</div>`;
   return `<div class="themes"><button type="button" class="theme-button" data-act="themes" aria-expanded="${themesOpen}">
-    ${dot(THEMES[current])}Theme</button>${themesOpen ? swatches : ""}</div>`;
+    ${dot(THEMES[current])}Theme</button>${speak}${themesOpen ? swatches : ""}</div>`;
 }
 
 function clock(iso) {
@@ -87,7 +89,7 @@ function clock(iso) {
 function moment(iso) {
   const d = new Date(iso);
   if (isNaN(d)) return "";
-  const day = d.toDateString() === new Date().toDateString() ? "" : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }) + ", ";
+  const day = d.toDateString() === new Date().toDateString() ? "" : d.toLocaleDateString(locale(), { day: "numeric", month: "short" }) + ", ";
   return day + clock(iso);
 }
 
@@ -331,7 +333,7 @@ function hereCard(v) {
   const n = (v.changed || []).length;
   const others = v.others ? `<span class="muted others">${plural(v.others, "file")} outside the board changed too (firmware, documents…): not saved from here.</span>` : "";
   if (!n) {
-    const text = v.head ? `${v.others ? "The board" : "Everything"} is saved as a version (${v.head}: ${v.head_message}).` : "Nothing to save yet.";
+    const text = v.head ? `${v.others ? "The board" : "Everything"} is saved as a version (${v.head}: ${versionName(v.head_message)}).` : "Nothing to save yet.";
     return versionsCard("v-here", "On this computer", `<span class="versions-line">${esc(text)}</span>${others}`);
   }
   const text = v.head ? `You have changed ${words(n)} ${n === 1 ? "file" : "files"} since the last saved version (${v.head}).`
@@ -354,10 +356,10 @@ function historyCard(v) {
   const alone = new Set(list.map((h) => h.who)).size < 2;
   const row = (h, i) => {
     const now = i === 0 && !dirty;
-    return `<li><div class="version-text"><strong>${esc(h.message)}</strong>
+    return `<li><div class="version-text"><strong translate="no">${esc(versionName(h.message))}</strong>
         <span class="muted">${esc(moment(h.date))}${alone ? "" : ` · ${esc(h.who)}`} · <span>${esc(h.what.slice(0, 3).join(", "))}${h.what.length > 3 ? "…" : ""}</span></span></div>
       ${now ? `<span class="version-now">This is what you have now</span>`
-        : `<div class="version-buttons"><button type="button" class="pill" data-see="since:${esc(h.id)}" data-who="${esc(h.message)}">See what changed since</button>
+        : `<div class="version-buttons"><button type="button" class="pill" data-see="since:${esc(h.id)}" data-who="${esc(versionName(h.message))}">See what changed since</button>
         <button type="button" class="pill" data-back="${esc(h.id)}" ${versionsBusy ? "disabled" : ""}>Go back to this one</button></div>`}</li>`;
   };
   return `<section class="card history" aria-labelledby="v-history"><h2 id="v-history">Earlier versions</h2>
@@ -370,7 +372,7 @@ function backDialog() {
   const dirty = ((versionsInfo() || {}).changed || []).length > 0;
   return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="back-title"><div class="modal-card">
     <h2 id="back-title">Go back to this version?</h2>
-    <p><strong>${esc(goingBack.message)}</strong> <span class="muted">${esc(moment(goingBack.date))}</span></p>
+    <p><strong translate="no">${esc(versionName(goingBack.message))}</strong> <span class="muted">${esc(moment(goingBack.date))}</span></p>
     <p>The schematic, the board and their libraries will be as they were then.</p>
     <p class="muted">Nothing is lost: ${dirty ? "what you have not saved yet is saved first as a version, and the later ones stay in the list" : "the later versions stay in the list"}, so you can also come back.</p>
     <div class="modal-buttons"><button type="button" class="pill" data-act="back-cancel">Cancel</button>
@@ -701,8 +703,8 @@ function partsMain() {
     ${done ? `<button type="button" class="pill soft" data-act="unplace">Start again</button>` : ""}</div>`;
   const row = (g, i) => `<tr class="g-row${g.dnp ? " dnp" : ""}${placed.has(groupKey(g)) ? " placed" : ""}" data-g="${i}">
       <td>${g.dnp ? "" : `<input type="checkbox" data-place="${i}" aria-label="${esc(g.refs.join(", "))} placed" ${placed.has(groupKey(g)) ? "checked" : ""}>`}</td>
-      <td class="refs">${esc(g.refs.join(" "))}</td>
-      <td class="val">${breakable(g.value)}${g.footprint ? `<span class="fpname" title="${esc(g.footprint)}">${breakable(shortFootprint(g.footprint))}</span>` : ""}</td>
+      <td class="refs" translate="no">${esc(g.refs.join(" "))}</td>
+      <td class="val" translate="no">${breakable(g.value)}${g.footprint ? `<span class="fpname" title="${esc(g.footprint)}">${breakable(shortFootprint(g.footprint))}</span>` : ""}</td>
       <td class="qty">${g.qty}</td>
       <td><button type="button" class="pill soft show-parts" data-g="${i}" aria-label="Show ${esc(g.refs.join(", "))} in KiCad">KiCad</button></td></tr>`;
   const lines = groups.map((g, i) => [g, i]);
@@ -989,6 +991,7 @@ function render() {
   const here = whereFocus(root), dialogBefore = dialogName(root);
   root.innerHTML = state.project ? project() + saveDialog() + changeDialog() + githubDialog() + backDialog() + (closeDialog() || conflictDialog()) : welcome();
   if (offered) root.innerHTML += offeredDialog();
+  translate(root);
   for (const el of root.querySelectorAll(".nav, .main, .welcome")) el.inert = !!dialogName(root); // under a dialog, not reachable
   putFocus(root, here, dialogBefore);
   if (view === "parts") applyParts();
@@ -1001,7 +1004,7 @@ async function chooseProject(index) { // of the ones offered, else in the system
   offered = null;
   try {
     const before = state.project && state.project.dir;
-    state = await (index === undefined ? core.invoke("choose_project", {}) : core.invoke("choose_offered", { index }));
+    state = await (index === undefined ? core.invoke("choose_project", { title: tr("Choose your KiCad project folder") }) : core.invoke("choose_offered", { index }));
     if (state.project && state.project.dir !== before) { // nothing said about the other project stays
       notice = null; orderNote = ""; versionsNote = null; partsNote = null; partsPinned = null; partsHover = null; partsFilter = "";
       allVersions = false; goingBack = null;
@@ -1021,7 +1024,7 @@ function offeredDialog() {
   return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="offered-title"><div class="modal-card">
     <h2 id="offered-title">Which project?</h2>
     <p class="muted">There are ${words(offered.projects.length)} in "${esc(offered.folder)}".</p>
-    <ul class="offered">${offered.projects.map((p, i) => `<li><button type="button" data-offered="${i}"><strong>${esc(alike ? p.folder : p.name)}</strong>
+    <ul class="offered">${offered.projects.map((p, i) => `<li><button type="button" data-offered="${i}" translate="no"><strong>${esc(alike ? p.folder : p.name)}</strong>
       <span class="muted">${esc(alike ? p.name : p.folder)}</span></button></li>`).join("")}</ul>
     <div class="modal-buttons"><button type="button" class="pill" data-act="offered-cancel">Cancel</button>
       <button type="button" class="pill" data-act="choose">Another folder</button></div>
@@ -1046,7 +1049,12 @@ document.addEventListener("click", (ev) => {
     render();
     act("set_theme", { theme: el.dataset.theme });
   } else if (el.dataset.see) openChanges(el.dataset.see, el.dataset.who);
-  else if (el.dataset.how) { fixing = fixing === el.dataset.how ? null : el.dataset.how; render(); }
+  else if (el.dataset.language) {
+    setLanguage(el.dataset.language);
+    render();
+    const again = [...document.querySelectorAll("[data-language]")].find((b) => b.checkVisibility());
+    if (again) again.focus(); // it says the other language now
+  } else if (el.dataset.how) { fixing = fixing === el.dataset.how ? null : el.dataset.how; render(); }
   else if (el.dataset.back) { goingBack = (versionsInfo().history || []).find((h) => h.id === el.dataset.back) || null; render(); }
   else if (el.dataset.act === "back-cancel") { goingBack = null; render(); }
   else if (el.dataset.act === "back-go") { const { id } = goingBack; goingBack = null; versionAct("go_back_to", { id }); }

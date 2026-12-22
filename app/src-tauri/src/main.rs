@@ -630,8 +630,8 @@ fn get_state(shared: State<Shared>) -> View {
 }
 
 #[tauri::command]
-async fn choose_project(app: AppHandle, shared: State<'_, Shared>) -> Result<View, String> {
-    let picked = app.dialog().file().set_title("Choose your KiCad project folder").blocking_pick_folder();
+async fn choose_project(app: AppHandle, shared: State<'_, Shared>, title: Option<String>) -> Result<View, String> {
+    let picked = app.dialog().file().set_title(title.unwrap_or_else(|| "Choose your KiCad project folder".into())).blocking_pick_folder();
     let Some(folder) = picked else { return Ok(view(&shared.lock().unwrap())) }; // cancelled
     let dir = folder.into_path().map_err(|e| e.to_string())?;
     let shared: Shared = shared.inner().clone();

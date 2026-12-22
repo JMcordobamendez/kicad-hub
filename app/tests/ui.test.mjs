@@ -6,6 +6,7 @@
 // of each screen, in both layouts and every theme, to look at. --part runs one test of
 // each four, to run the parts at the same time.
 import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
 import { readFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -68,14 +69,30 @@ function mockCore(initial) {
 const browser = await chromium.launch();
 let failures = 0;
 
-async function open(state, width = 1280, height = 900) {
-  const page = await browser.newPage({ viewport: { width, height } });
+async function open(state, width = 1280, height = 900, locale = "en-US") {
+  const page = await browser.newPage({ viewport: { width, height }, locale });
   page.setDefaultTimeout(8000); // a failure is said soon
   page.on("pageerror", (e) => { failures++; console.error("page error:", e.message); });
   await page.addInitScript(mockCore, state);
+  await page.exposeFunction("textShown", (text) => { SHOWN.add(text); });
+  await page.addInitScript(collectTexts);
   await page.goto(page_url);
   await page.waitForSelector("#app > *", { state: "attached" });
   return page;
+}
+
+// Every text the tests make the page show, in English: at the end, their Spanish is looked for.
+const SHOWN = new Set();
+function collectTexts() {
+  const theirs = ".mono, .meta, textarea, .problem, [translate='no'], svg, script, style, title";
+  const say = (text) => { if (/[A-Za-z]{2}/.test(text || "") && language === "en") window.textShown(text.replace(/\s+/g, " ").trim()); };
+  const look = (node) => {
+    if (node.nodeType === 3) { if (node.parentElement && !node.parentElement.closest(theirs)) say(node.data); return; }
+    if (node.nodeType !== 1 || node.matches("script, style")) return;
+    if (!node.closest("[translate='no']")) for (const name of ["aria-label", "placeholder"]) say(node.getAttribute(name));
+    node.childNodes.forEach(look);
+  };
+  new MutationObserver((all) => all.forEach((m) => m.addedNodes.forEach(look))).observe(document, { childList: true, subtree: true });
 }
 
 let asked = 0;
@@ -923,6 +940,145 @@ await test("earlier versions: what changed since, and going back to one", async 
   await push({ history: history.slice(0, 1) });                                  // just one, and it is this one
   assert.equal(await page.locator(".history").count(), 0);
   await page.close();
+});
+
+// --- in Spanish -----------------------------------------------------------------------------
+
+/** The ones of `texts` that would stay in English in the Spanish page, whole or a part. */
+async function untranslated(texts) {
+  const page = await open({ ...base, project: null });
+  const left = await page.evaluate((all) => { setLanguage("es"); return all.filter((t) => tr(t) === t || /\b(the|is|are|of|and|or|to|have|not|with|its|too|another|places?|part|board)\b/i.test(tr(t).replace(/\(\w+: .*\)/, ""))); }, texts);
+  await page.close();
+  return left;
+}
+
+/** Every sentence the engine's tables can make, with each kind of thing in them. */
+const ENGINE_SAYS = `
+import json, status as s, making, changes
+kinds = ["footprint", "pad", "name", "value", "field", "silk", "courtyard", "drawing", "edge", "track", "via", "zone", "board text", "power symbol", "other"]
+items = [{"kind": k, "ref": r, "net": n, "pad": p, "layer": "F.SilkS"} for k in kinds for r, n, p in (("U1", "", "1"), ("", "GND", ""), ("", "", ""))]
+said = set()
+def add(*texts): said.update(t for t in texts if t)
+for table in (s.DRC, s.ERC):
+    for make in table.values():
+        for m in (None, (0.15, 0.1), (0.15, 0.2), (0.15, 0.0)):
+            for a in items:
+                add(*make([a, items[3]], m))
+                if m is None: add(*make([a], m))
+                add(*make([items[0], a], m))
+for make in s.MANY.values():
+    for m in ((0.15, 0.1), (0.15, 0.2)): add(make(12, [items[0]], m))
+for e in (0, 1, 2, 14):
+    for o in (0, 1, 2, 14): add(s.headline(e, o), s.headline(e, o, False))
+bom = {"R1": {"Value": "10k"}, "C1": {"Value": "100nF", "MPN": "x"}, "U1": {"Value": "TBD", "MPN": "x"}}
+many = {**{f"R{i}": {"Value": "1k"} for i in range(9)}, **{f"C{i}": {"Value": "1n", "MPN": "x"} for i in range(9)}, **{f"U{i}": {"Value": "?", "MPN": "x"} for i in range(9)}}
+found = {"U1": {"source": "file", "status": "broken", "why": "file not found"}}
+for b in (bom, many):
+    rows = s.part_rows(b, "Footprint,MPN|LCSC", s.BoardIndex()) + s.datasheet_rows(b, found, s.BoardIndex())
+    for r in rows: add(r["title"], r["detail"], s._note("parts", [r]), s._note(r["area"], [r]))
+add(*s.LABELS.values(), *s.FILE_KINDS.values(), *changes.LAYERS.values(), changes.layer_title("In1_Cu"), changes.sheet_title(""), changes.sheet_title("Power"))
+add(s.cost_note(["LCSC"], ["Mouser"], [], []), s.cost_note([], ["A", "B", "C"], ["LCSC", "JLCPCB"], ["J1", "J2"]), s.cost_note(["A", "B", "C"], [], ["D"], list("ABCDEFGH")))
+print(json.dumps(sorted(said)))
+`;
+
+await test("in Spanish: the switch, the sentences and what people wrote", async () => {
+  const page = await open({ ...base, project: null, status: null });
+  await page.click("[data-language='es']");
+  assert.equal(await page.textContent("h1"), "Elige tu proyecto de KiCad y yo le echo un ojo.");
+  assert.equal(await page.getAttribute("html", "lang"), "es");
+  if (shots) await page.screenshot({ path: join(shots, "spanish-welcome.png") });
+  await page.click("[data-act='choose']");
+  assert.deepEqual((await page.evaluate(() => window.calls)).at(-1), ["choose_project", { title: "Elige la carpeta de tu proyecto de KiCad" }]);
+  const history = [["a1", "Back to: Before going back to: Board"], ["b2", "Board"]].map(([id, message], i) =>
+    ({ id: id.repeat(20), message, who: "Ana", date: `2026-12-${20 - i}T10:00:00+01:00`, what: ["Board"] }));
+  const status = fixture("status-tidy.json");
+  status.versions = { ...status.versions, branch: "main", default: "main", conflicts: [], history, changed: [] };
+  await page.evaluate((s) => window.pushState(s), { ...base, features: { show_in_kicad: true }, status, order: fixture("order-done.json") });
+  assert.equal(await page.textContent(".head .headline"), "Sin errores. Quedan seis detalles por pulir.");
+  assert.deepEqual(await page.$$eval(".nav .section", (e) => e.map((b) => b.firstChild.data)), ["Estado", "Piezas", "Versiones"]);
+  if (shots) await page.screenshot({ path: join(shots, "spanish.png"), fullPage: true });
+  await page.click("[data-how] >> nth=0");
+  assert.match(await page.textContent(".guide"), /llévalo con M a un sitio vacío/);
+  await page.click(".nav [data-view='versions']");
+  assert.deepEqual(await page.$$eval(".history strong", (e) => e.map((b) => b.textContent)), ["Vuelta a: Antes de volver a: Board", "Board"]); // their own words
+  assert.match(await page.textContent(".history li:nth-child(2)"), /19 dic, .* Placa/);
+  if (shots) await page.screenshot({ path: join(shots, "spanish-versions.png"), fullPage: true });
+  await page.click(".nav [data-language='en']");
+  assert.equal(await page.textContent("h1"), "Versions");
+  assert.equal(await page.evaluate(() => localStorage.getItem("kh-language")), "en");
+  const es = (text) => page.evaluate((t) => { setLanguage("es"); return tr(t); }, text);
+  assert.equal(await es("The hole of pad 1 of J2 is too small"), "El agujero del pad 1 de J2 es demasiado pequeño");
+  assert.equal(await es("A GND track is too close to the board edge"), "Una pista de GND está demasiado cerca del borde de la placa");
+  assert.equal(await es("Luis and Inés also changed the board and the schematic on GitHub."), "Luis e Inés también han cambiado la placa y el esquema en GitHub.");
+  assert.equal(await es("Something nobody has translated"), "Something nobody has translated");
+  await page.close();
+});
+
+await test("in Spanish: it fits, in the window and beside KiCad", async () => {
+  for (const [name, width] of [["window", 1280], ["narrow", 760], ["beside", 400]]) {
+    const status = fixture("status-example.json");
+    status.versions = { ...fixture("status-tidy.json").versions, history: [{ id: "a1".repeat(20), message: "Board", who: "Ana", date: "2026-12-20T10:00:00+01:00", what: ["Board"] },
+      { id: "b2".repeat(20), message: "First version", who: "Ana", date: "2026-12-19T10:00:00+01:00", what: ["Board", "Project settings"] }] };
+    const page = await open({ ...base, side: width === 400, features: { show_in_kicad: true }, status, order: fixture("order-done.json") }, width, 800, "es-ES");
+    for (const view of ["status", "parts", "versions"]) {
+      const tab = page.locator(`[data-view='${view}']:visible`).first();
+      if (await tab.count()) await tab.click();
+      else assert.equal(view, "status", name); // the strip opens in it
+      const wide = await page.evaluate(() => {
+        const cut = [...document.querySelectorAll("button, h1, h2, .token-label, .pill")].filter((b) => b.checkVisibility() && (b.scrollWidth > b.clientWidth + 1 && getComputedStyle(b).display !== "inline"));
+        return [document.documentElement.scrollWidth > innerWidth, cut.map((b) => b.textContent.trim())];
+      });
+      assert.deepEqual(wide, [false, []], `${name}, ${view}`);
+      if (shots) await page.screenshot({ path: join(shots, `spanish-${name}-${view}.png`), fullPage: true });
+    }
+    await page.close();
+  }
+});
+
+await test("the language is the system's, until another one is chosen", async () => {
+  const page = await open({ ...base, project: null }, 1280, 900, "es-MX");
+  assert.match(await page.textContent("h1"), /^Elige tu proyecto/);
+  assert.equal(await page.textContent("[data-language]"), "English");
+  await page.click("[data-language]");
+  await page.reload();
+  assert.match(await page.textContent("h1"), /^Pick your KiCad project/);
+  await page.close();
+  const other = await open({ ...base, project: null }, 1280, 900, "fr-FR");
+  assert.match(await other.textContent("h1"), /^Pick your KiCad project/);
+  await other.close();
+});
+
+await test("in Spanish: every sentence of the engine", async () => {
+  const python = process.platform === "win32" ? "python" : "python3";
+  const said = JSON.parse(execFileSync(python, ["-c", ENGINE_SAYS], { cwd: join(here, "../../scripts"), encoding: "utf8", maxBuffer: 1 << 26 }));
+  assert.ok(said.length > 400, `${said.length}`);
+  assert.deepEqual(await untranslated(said), []);
+});
+
+await test("in Spanish: every sentence of the app's core", async () => {
+  const rust = readFileSync(join(here, "../src-tauri/src/main.rs"), "utf8").split("#[cfg(test)]")[0];
+  const said = [...rust.matchAll(/\/\/[^\n]*|r"[^"]*"|r#"[^]*?"#|'(?:\\.|[^'\\])'|"((?:[^"\\]|\\[^])*)"/g)].map((m) => m[1]).filter(Boolean)
+    .map((s) => s.replace(/\\\r?\n\s*/g, "").replace(/\\"/g, '"'))
+    .filter((s) => /^(\{[^}]*\} )?[A-Z].*[a-z] .*[.:})]$/s.test(s) && !/\\n|^(Back to|Before going back to): /.test(s)) // the names of versions
+    .map((s) => s.replace(/\{(REOPEN|also|combined|with)\}/g, "").replace("{n}", "3 new versions").replace(/\{[^}]*\}/g, "XX").trim());
+  assert.ok(said.length > 60, `${said.length}`);
+  assert.deepEqual(await untranslated(said), []);
+});
+
+await test("in Spanish: how to fix each thing", async () => {
+  const page = await open(base);
+  const steps = await page.evaluate(() => Object.values(GUIDES).flatMap((g) => g.steps));
+  await page.close();
+  assert.deepEqual(await untranslated(steps), []);
+});
+
+asked = part - 1; // in every part, with what it has shown
+await test("in Spanish: every text these tests have shown", async () => {
+  // names, what people wrote, and the pieces of the guides, translated whole before
+  const steps = await (async () => { const p = await open(base); const s = await p.evaluate(() => Object.values(GUIDES).flatMap((g) => g.steps)); await p.close(); return s.join(" ").replace(/[*]/g, ""); })();
+  const theirs = /^([A-Z]+\d+\b.*|[\w.:/-]+|\W*\w{1,3}\W*|\$[\d.]+|Row \d|Luz de noche|Moved the USB.*|Older \d|Added R2.*|Part numbers|First version|done: .*|<img.*|\d+ [A-Z][a-z]{2}, [\d:]+( · \w+)?( ·)?|.*\.kicad_\w+)$/;
+  const left = (await untranslated([...SHOWN])).filter((t) => !theirs.test(t) && !steps.includes(t));
+  assert.deepEqual(left, []);
 });
 
 await browser.close();

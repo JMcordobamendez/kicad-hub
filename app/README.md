@@ -49,6 +49,9 @@ other: removed in red, added in green, the same in grey, for each schematic shee
 board layer that changed, with zoom and "Next place". Also what others sent before an
 Update, and both sides before keeping one (`kicad_hub.py changes`, `ui/changes.js`).
 
+**Languages**: English and Spanish, the system's one at first; the button beside *Theme* changes
+it. The sentences are in [ui/es.js](ui/es.js), and the tests fail when a new one has no Spanish.
+
 **How to fix it**, under each row of the list, opens the steps in KiCad with a drawing of
 before and after. They are in [ui/guides.js](ui/guides.js), by kind of row.
 

@@ -797,6 +797,14 @@ Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per P
       Parts: a wide board goes over the list and stays in view, and names are never cut in
       the middle of a word. Theme is a small button. The keyboard: every render keeps the
       focus, Tab stays inside a dialog, and closing it goes back to what opened it
+- [x] **The app in Spanish** (in review, 2026-12-22). Decided: the engine, the core and the page
+      go on speaking English, and the page changes each text for its translation as it makes
+      it (`app/ui/language.js`, with the sentences in `app/ui/es.js`). One without a
+      translation stays in English. The language is the system's, with a button beside the
+      theme. What people wrote and the names of files are never translated. Four tests look
+      for a sentence without Spanish: the engine's (all its tables, some 2700), the core's, the
+      guides' and whatever the other tests show. Another language is another file like
+      `es.js`. The installer, the report and the portal are still in English
 - [x] **How to fix it** (in review, 2026-12-22): under each row, two or three steps with the
       keys and menus of KiCad 10 and a drawing of how it is and how it should be
       (`app/ui/guides.js`, about 30 guides for over 100 kinds of row). A test asks for a guide
