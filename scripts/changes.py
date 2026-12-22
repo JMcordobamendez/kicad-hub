@@ -22,6 +22,7 @@ TRANSFORM = re.compile(r"^(?:\s*(?:translate|scale|rotate|matrix)\([-+\d.eE,\s]*
 SHAPES = {"circle": ("cx", "cy", "r"), "ellipse": ("cx", "cy", "rx", "ry"), "line": ("x1", "y1", "x2", "y2"),
           "rect": ("x", "y", "width", "height", "rx"), "polyline": ("points",), "polygon": ("points",)}
 MAX_AREAS = 60  # more boxes than this say nothing
+FILL = 0.05  # mm: the edge of a copper zone moves less than this just by filling it again
 
 
 def _style(text, inherited):
@@ -106,17 +107,78 @@ def points(piece):
     return {(n[0] - rx, n[1] - ry), (n[0] + rx, n[1] + ry)}
 
 
-def areas(gone, new, box):
-    """Where the changes are: [[x, y, width, height]], near ones together. A copper zone is
-    one large piece: only the corners that are not the same on both sides count."""
+def outline(piece):
+    """The straight edges of a filled shape of the board (KiCad fills them as polygons, "M x y
+    x y … Z"), or none when it is anything else."""
+    tag, geometry, filled, _, transform = piece
+    if tag != "path" or not filled or transform or not set(re.findall("[A-Za-z]", geometry)) <= {"M", "L", "Z"}:
+        return []
+    found = []
+    for part in geometry.split("M")[1:]:
+        n = [float(x) for x in part.split() if not x.isalpha()]
+        corners = list(zip(n[::2], n[1::2]))
+        found += zip(corners, corners[1:] + corners[:1])
+    return found
+
+
+class Edges:
+    """The edges of some shapes, to ask which of them pass by a point."""
+
+    def __init__(self, shapes, near):
+        self.near, self.step, self.cells = near, 5 * near, collections.defaultdict(set)
+        for i, edges in enumerate(shapes):
+            for a, b in edges:
+                n = int(math.dist(a, b) / self.step * 2) + 1
+                for k in range(n + 1):
+                    self.cells[self._cell(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n)].add((i, a, b))
+
+    def _cell(self, x, y):
+        return int(x // self.step), int(y // self.step)
+
+    def by(self, x, y):
+        """The numbers of the shapes with an edge nearer than `near`."""
+        cx, cy = self._cell(x, y)
+        found = set()
+        for cell in ((cx + i, cy + j) for i in (-1, 0, 1) for j in (-1, 0, 1)):
+            for i, (ax, ay), (bx, by) in self.cells.get(cell, ()):
+                if i in found:
+                    continue
+                dx, dy = bx - ax, by - ay
+                length = dx * dx + dy * dy
+                t = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / length)) if length else 0.0
+                if math.hypot(x - ax - t * dx, y - ay - t * dy) <= self.near:
+                    found.add(i)
+        return found
+
+
+def _size(corners):
+    xs, ys = [p[0] for p in corners], [p[1] for p in corners]
+    return len(corners), round(max(xs) - min(xs), 3), round(max(ys) - min(ys), 3)
+
+
+def areas(gone, new, cell, near=0.0):
+    """Where the changes are: [[x, y, width, height]], those within a `cell` or two of each
+    other together. A copper zone is one large piece: only the corners that are not the same
+    on both sides count. KiCad also draws the arcs of a zone with other corners each time it
+    fills it: with `near`, a corner counts when the edge itself is further away than that."""
     before, after = [points(p) for p in gone], [points(p) for p in new]
-    cell = max(box[2], box[3], 1.0) / 100
+    shapes = [[outline(p) if near else [] for p in side] for side in (gone, new)]
     marks = set()
-    for some, others in ((before, after), (after, before)):
+    for some, others, edges, their_edges in ((before, after, *shapes), (after, before, *shapes[::-1])):
         theirs = set().union(*others)
-        for own in some:
+        around = Edges(their_edges, near) if near else None
+        sizes = {_size(q) for q, e in zip(others, their_edges) if e}
+        for own, edge in zip(some, edges):
             moved = own - theirs
-            if not moved and not any(q - own and 2 * len(q & own) >= len(own) for q in others if len(own) > 2):
+            # a shape of the same size with every corner elsewhere was moved, however little (a pad)
+            if edge and not (moved == own and _size(own) in sizes):
+                beside = {p: around.by(*p) for p in own}
+                moved = {p for p in moved if not beside[p]}
+                shared = collections.Counter(i for found in beside.values() for i in found)
+                other_side = any(2 * n >= len(own) for n in shared.values())
+            else:
+                other_side = any(q - own and 2 * len(q & own) >= len(own) for q in others if len(own) > 2)
+            if not moved and not other_side:
                 moved = own  # not the other side of a shape that only grew: another width, or drawn over others
             marks |= moved
             if len(own) == 2 and moved:  # a track or a wire: one place, not one at each end
@@ -164,9 +226,9 @@ def markup(some):
     return "".join(out)
 
 
-def compare(before, after):
+def compare(before, after, cell=None, near=0.0):
     """A page of both versions (SVG text; None when it is not there): None when it is drawn
-    the same, else {"box", "same", "gone", "new", "areas"}."""
+    the same, else {"box", "same", "gone", "new", "areas"}. `cell` and `near`: see areas()."""
     old_box, old = pieces(before) if before else (None, [])
     new_box, new = pieces(after) if after else (None, [])
     a, b = collections.Counter(old), collections.Counter(new)
@@ -177,7 +239,7 @@ def compare(before, after):
     if old_box and new_box:  # a larger sheet of paper since
         box = (0.0, 0.0, max(old_box[2], new_box[2]), max(old_box[3], new_box[3]))
     return {"box": [round(v, 2) for v in box], "same": markup((a & b).elements()), "gone": markup(gone),
-            "new": markup(come), "areas": areas(gone, come, box)}
+            "new": markup(come), "areas": areas(gone, come, cell or max(box[2], box[3], 1.0) / 100, near)}
 
 
 LAYERS = {"F_Cu": "Top copper", "B_Cu": "Bottom copper", "F_Silkscreen": "Top printing", "B_Silkscreen": "Bottom printing",
@@ -214,29 +276,37 @@ def board_box(edges, places):
 
 
 def pages(name, before, after):
-    """The pages that changed, from {"sch" | "pcb": {file stem: SVG text}} of each version:
-    schematic first, then the board. The solder mask only when nothing else of the board
-    changed (it follows the pads), and each layer with the board's outline under it."""
-    out = []
+    """(pages, refilled) from {"sch" | "pcb": {file stem: SVG text}} of each version. The
+    pages that changed: schematic first, then the board. The solder mask only when nothing
+    else of the board changed (it follows the pads), and each layer with the board's outline
+    under it. Refilled: the titles of the layers where KiCad only filled the copper zones
+    again and no edge moved as much as FILL. They are not pages: there is nothing to see."""
+    out, refilled = [], []
     for kind in ("sch", "pcb"):
         old, new = before.get(kind) or {}, after.get(kind) or {}
-        found = []
+        found, edges, cell = [], [], None
+        if kind == "pcb":
+            edges = [pieces(side[f"{name}-Edge_Cuts"])[1] for side in (new, old) if side.get(f"{name}-Edge_Cuts")]
+            board = board_box(edges, [])
+            cell = max(board[2:]) / 50 if board else None  # the paper is several times larger
         for file in list(new) + [f for f in old if f not in new]:
-            page = compare(old.get(file), new.get(file))
+            page = compare(old.get(file), new.get(file), cell, FILL if kind == "pcb" else 0.0)
             if page is None or not (page["same"] or page["gone"] or page["new"]):
                 continue
             stem = file[len(name):].lstrip("-") if file.startswith(name) else file
             page.update(kind=kind, page=stem, title=sheet_title(stem) if kind == "sch" else layer_title(stem),
                         state="same" if file in old and file in new else "new" if file in new else "gone")
-            found.append(page)
+            if page["areas"] or kind == "sch" or page["state"] != "same":
+                found.append(page)
+            else:
+                refilled.append(page)
         if kind == "pcb":
             found = [p for p in found if not p["page"].endswith("_Mask")] or found
             found.sort(key=lambda p: layer_order(p["page"]))
-            edges = [pieces(side[f"{name}-Edge_Cuts"])[1] for side in (new, old) if side.get(f"{name}-Edge_Cuts")]
-            outline = markup(edges[0]) if edges else ""
+            board = markup(edges[0]) if edges else ""
             for p in found:
                 p["box"] = board_box(edges, p["areas"]) or p["box"]
                 if p["page"] != "Edge_Cuts":
-                    p["outline"] = outline
+                    p["outline"] = board
         out += found
-    return out
+    return out, [p["title"] for p in sorted(refilled, key=lambda p: layer_order(p["page"]))]
