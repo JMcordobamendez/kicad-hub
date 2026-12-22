@@ -266,7 +266,7 @@ function versionsStrip() {
     chips = `<div class="file-chips">${v.changed.slice(0, 8).map((f) =>
       `<span class="file-chip" title="${esc(f.path)}">${esc(f.what)}${f.how !== "changed" ? ` · ${esc(f.how)}` : ""}</span>`).join("")}
       ${n > 8 ? `<span class="file-chip">+${n - 8}</span>` : ""}</div>`;
-    button = `<button type="button" class="pill" data-act="save">Save version</button>`;
+    button = `${v.head ? seeChanges("saved", v.changed) : ""}<button type="button" class="pill" data-act="save">Save version</button>`;
   }
   const incoming = incomingLines(v);
   const others = v.others ? `${plural(v.others, "file")} outside the board changed too (firmware, documents…): not saved from here.` : "";
@@ -274,10 +274,19 @@ function versionsStrip() {
   return `<section class="versions full-only" aria-label="Versions"><div class="versions-text">
     ${where ? `<span class="where">${esc(where)}</span>` : ""}
     <span class="versions-line">${esc(text)}</span>${chips}
-    ${incoming.rest ? `<span class="incoming">${esc(incoming.rest)}</span>` : ""}
+    ${incoming.rest ? `<span class="incoming">${esc(incoming.rest)}${incoming.both ? "" : seeChanges("incoming", v.incoming, "See it")}</span>` : ""}
     ${others ? `<span class="muted others">${esc(others)}</span>` : ""}
     ${versionsNote ? `<span class="said ${versionsNote.ok ? "good" : "bad"}" role="status">${esc(versionsNote.message)}</span>` : ""}
     </div><div class="versions-buttons">${button}${reviewButtons(v)}</div></section>`;
+}
+
+const DRAWN_FILE = /\.kicad_(sch|pcb)$/;
+
+/** The button that opens changes.js's drawing, when a schematic or a board is among the files. */
+function seeChanges(what, files, label = "See what changed") {
+  if (!(files || []).some((f) => DRAWN_FILE.test(f.path))) return "";
+  const who = listed([...new Set(files.filter((f) => DRAWN_FILE.test(f.path)).flatMap((f) => f.who || []))].sort());
+  return `<button type="button" class="pill" data-see="${what}" data-who="${esc(who)}">${label}</button>`;
 }
 
 function whereLine(v) {
@@ -314,6 +323,7 @@ function bothBanner() {
   if (!both) return "";
   const said = versionsNote ? `<span class="both-said" role="status">${esc(versionsNote.message)}</span>` : "";
   return `<section class="both" aria-label="Changed on both sides"><p role="status">${esc(both)}</p>
+    ${seeChanges("incoming", v.incoming, "See it")}
     <button type="button" class="pill" data-act="update" ${versionsBusy ? "disabled" : ""}>Update</button>${said}</section>`;
 }
 
@@ -381,7 +391,8 @@ function conflictDialog() {
       <span class="sides"><label><input type="radio" name="side-${i}" value="mine" data-path="${esc(f.path)}" ${sides[f.path] === "mine" ? "checked" : ""}> Keep mine</label>
       <label><input type="radio" name="side-${i}" value="theirs" data-path="${esc(f.path)}" ${sides[f.path] === "theirs" ? "checked" : ""}> Keep ${esc(who)}</label></span></li>`; }).join("")}</ul>
     ${versionsNote && !versionsNote.ok ? `<p class="said bad" role="alert">${esc(versionsNote.message)}</p>` : ""}
-    <div class="modal-buttons"><button type="button" class="pill" data-act="conflict-abort" ${versionsBusy ? "disabled" : ""}>Cancel the update</button>
+    <div class="modal-buttons">${seeChanges("conflict", files.map((f) => ({ ...f, who: ((v.incoming || []).find((i) => i.path === f.path) || {}).who })), "See both")}
+      <button type="button" class="pill" data-act="conflict-abort" ${versionsBusy ? "disabled" : ""}>Cancel the update</button>
       <button type="button" class="pill primary" data-act="conflict-go" ${versionsBusy || files.some((f) => !sides[f.path]) ? "disabled" : ""}>Keep these</button></div>
   </div></div>`;
 }
@@ -443,7 +454,7 @@ function saveDialog() {
   return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="save-title"><div class="modal-card">
     <h2 id="save-title">${first ? "Start keeping versions" : "Save this version"}</h2>
     ${first ? `<p class="muted">The folder becomes a Git repository with the current files as its first version.</p>`
-      : `<div class="save-what"><ul>${files}</ul>${v.bom ? `<p>${esc(bomSince(v))}</p>` : ""}</div>
+      : `<div class="save-what"><ul>${files}</ul>${v.bom ? `<p>${esc(bomSince(v))}</p>` : ""}${v.head ? seeChanges("saved", v.changed) : ""}</div>
       <label class="field"><span>What did you change?</span>
         <textarea id="save-message" rows="2" placeholder="e.g. Moved the USB connector and fixed the power LED">${esc(saving.message || "")}</textarea></label>`}
     ${saving.who ? `<p class="muted">Git writes a name and an e-mail in each version. Asked once, kept in this project.</p>
@@ -803,7 +814,8 @@ document.addEventListener("click", (ev) => {
     state = Object.assign({}, state, { theme: el.dataset.theme }); // at once, before the core answers
     render();
     act("set_theme", { theme: el.dataset.theme });
-  } else if (el.dataset.act === "choose") chooseProject();
+  } else if (el.dataset.see) openChanges(el.dataset.see, el.dataset.who);
+  else if (el.dataset.act === "choose") chooseProject();
   else if (el.dataset.act === "check") act("check_now");
   else if (el.dataset.view) { view = el.dataset.view; partsHover = null; render(); window.scrollTo(0, 0); }
   else if (el.dataset.side) { partsSide = el.dataset.side; render(); }

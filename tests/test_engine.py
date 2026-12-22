@@ -43,6 +43,19 @@ if a[:3] == ["sch", "export", "bom"]:
     if not grouped:
         json.dump(a, open(out + ".args", "w"))
     sys.exit(0)
+if a[1:3] == ["export", "svg"]:
+    # a stroke for each "(start x y) (end x y)" of the file; the date differs each time, as KiCad's
+    import re, time
+    name, text = os.path.splitext(os.path.basename(target))[0], open(target).read()
+    lines = "".join('<path d="M%s %s\nL%s %s\n" />' % m for m in
+                    re.findall(r"\(start ([\d.]+) ([\d.]+)\) \(end ([\d.]+) ([\d.]+)\)", text))
+    for page in (["-F_Cu", "-F_Mask", "-Edge_Cuts"] if a[0] == "pcb" else [""]):
+        open(os.path.join(out, name + page + ".svg"), "w").write(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80"><title>date %s</title>'
+            '<g style="fill:none; stroke:#000000; stroke-width:0.2;">%s</g></svg>'
+            % (time.time(), lines if page != "-Edge_Cuts" else '<path d="M0 0 L40 0 L40 30 Z" />'))
+    open(os.path.join(out, "..", "exports.txt"), "a").write(a[0] + "\n")
+    sys.exit(0)
 if a[:2] == ["pcb", "export"]:
     kind = a[2]
     if kind == os.environ.get("FAKE_FAIL_EXPORT", "-"):

@@ -89,7 +89,7 @@ in the browser full of jargon) and commissioned a **desktop app beside KiCad** (
 merged; phase 7D done in the app (#72, #73). v1.6.0 published with the installer and the
 plugin (2026-11-28); v1.7.0 (2026-12-22) adds Parts and the review of the app. Next: the
 owner tries the installer on Windows with a real board (Show in KiCad, Send for review
-against GitHub). Left in B: before/after images without PIL, KiBot optional, small things.
+against GitHub). Left in B: KiBot optional.
 Left in A: the template repository. Then versions without the terminal (D).
 
 **Legend:** green = done · orange = next / in progress · grey = planned ·
@@ -499,9 +499,19 @@ others: GitHub, as today, with a setup of three steps. Both run the same code.
 - [x] From the third run, small: the cost is in `run`'s final summary ("Cost of the parts:
       $53.74 for one board, $26.13 each for 10", 2026-12-22); the portal's pages carry the
       board's name in the browser's tab (already so in v1.7.0)
-- [ ] Before/after images and page renders **without PIL, numpy or `rsvg-convert` in
-      local mode** (see decisions): the browser compares the SVGs that `kicad-cli`
-      exports. CI keeps its PNG renders
+- [x] Before/after drawings **without PIL, numpy or `rsvg-convert` in local mode** (in
+      review, 2026-12-22): `kicad_hub.py changes [saved | incoming | conflict]` exports the
+      sheets and layers of both versions with `kicad-cli` and `scripts/changes.py` compares
+      the SVGs piece by piece, not pixel by pixel (they are flat lists of strokes; only the
+      date differs between two exports of the same file): in both, only before, only after,
+      and where. Sharp at any zoom; a copper zone that was filled again shows only where its
+      shape differs. The app shows it ("See what changed" before saving, "See it" for what
+      others sent, "See both" before keeping one side). On the owner's 95-part board: 4 s
+      with the schematic and the board changed, 1 s when a version was drawn before (kept in
+      `.kicad-hub/cache/drawings/`, the last 8). The markup is rebuilt from numbers, never
+      copied, so a repository can't put a script in the app. CI keeps its PNG renders.
+      Not drawn, and the window says so: thickness, rules, net names, hidden properties.
+      Left: the same in the local portal's compare page, if anyone asks for it
 - [ ] KiBot optional (see decisions): schematic PDF from `kicad-cli sch export pdf`, BOM
       HTML from our own script, iBOM only where its generator is available
 - [x] `kicad-hub serve`: a small local server for the portal (it can't load its JSON and
@@ -730,7 +740,7 @@ Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per P
       checked yet. Tested with real git against a local remote standing in for GitHub
       (`cargo test`: a change sent, an update with the board changed on both sides);
       Start a change and Back to main tried in the app
-- [x] **Updates that lose nobody's work** (in review, 2026-12-22). Tried first with KiCad
+- [x] **Updates that lose nobody's work** (#78, 2026-12-22). Tried first with KiCad
       10.0.4's real windows and with git on the example board, and it was worse than thought:
       - KiCad does not notice that a file it has open changed on disk: no warning, and its
         next save puts the old file back, so what others did is undone and git shows it as

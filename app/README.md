@@ -33,6 +33,11 @@ changed the board. Accept change opens the pull
 request on GitHub to merge it there. The app keeps no GitHub token: Git for Windows signs
 in through the browser.
 
+**See what changed** draws the last saved version and the current one, one on top of the
+other: removed in red, added in green, the same in grey, for each schematic sheet and
+board layer that changed, with zoom and "Next place". Also what others sent before an
+Update, and both sides before keeping one (`kicad_hub.py changes`, `ui/changes.js`).
+
 **Prepare the order** runs the slow steps (`kicad_hub.py run --skip portal`: datasheet
 links, prices and stock, the fab package, requirements, report; about three minutes on a
 large board) and shows the cost per board for each batch, the parts short on stock, the

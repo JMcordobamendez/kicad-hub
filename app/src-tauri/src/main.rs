@@ -1093,6 +1093,36 @@ fn get_board(shared: State<Shared>) -> Option<Value> {
     read_json(&project, "quick/board-view.json")
 }
 
+/// See what changed: the engine draws two versions one on top of the other ("saved",
+/// "incoming" or "conflict", see `kicad_hub.py changes`). Beside a check it is fine: it works
+/// on copies in its own folder. One at a time, for the file it writes.
+#[tauri::command]
+async fn see_changes(app: AppHandle, shared: State<'_, Shared>, what: String) -> Result<Value, String> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let project = shared.lock().unwrap().project.clone().ok_or("Choose a project first.")?;
+    let (python, engine) = (python(&app), engine(&app));
+    tauri::async_runtime::spawn_blocking(move || {
+        let _turn = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        draw_changes(&project, &python, &engine, &what)
+    }).await.map_err(|e| e.to_string())?
+}
+
+fn draw_changes(project: &Project, python: &Path, engine: &Path, what: &str) -> Result<Value, String> {
+    let out = Path::new(&project.work).join(OUT);
+    let _ = fs::create_dir_all(&out);
+    let _ = fs::remove_file(out.join("changes.json")); // never the drawing of another moment
+    let mut cmd = Command::new(python);
+    cmd.arg(engine).args(["changes", what, "--out", OUT, "--project-dir"]).arg(&project.rel);
+    cmd.current_dir(&project.work).env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8").stdin(Stdio::null());
+    if let Some((log, err)) = fs::File::create(out.join("changes.log")).ok().and_then(|l| l.try_clone().ok().map(|e| (l, e))) {
+        cmd.stdout(log).stderr(err);
+    }
+    quiet(&mut cmd).status().map_err(|e| format!("{} could not start: {e}", python.display()))?;
+    let drawn = read_json(project, "changes.json");
+    let _ = fs::remove_file(out.join("changes.json")); // several MB on a large board, and seen already
+    drawn.ok_or_else(|| "The two versions could not be drawn: .kicad-hub/changes.log says why.".into())
+}
+
 /// Show in KiCad for a group of parts of the Parts view: their footprints.
 #[tauri::command]
 async fn show_footprints(app: AppHandle, shared: State<'_, Shared>, ids: Vec<String>) -> Result<Shown, String> {
@@ -1275,7 +1305,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![get_state, choose_project, check_now, prepare_order, open_package, save_version,
                                                  keep_versions, new_change, send_review, update_project,
-                                                 keep_sides, back_to_main, open_review, get_board, show_footprints,
+                                                 keep_sides, back_to_main, open_review, get_board, see_changes, show_footprints,
                                                  set_theme,
                                                  set_mode, show_in_kicad])
         .run(tauri::generate_context!())
