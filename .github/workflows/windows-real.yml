@@ -1,0 +1,56 @@
+# The installer, KiCad and the app on a real Windows desktop, pressing the app's buttons
+# (app/tests/windows/real.mjs). About 20 minutes, most of it installing KiCad: by hand
+# before a release, and when the test itself changes.
+name: Windows, for real
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [windows-real]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: The app, from its installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 51055062471 -n kicad-hub-app-windows -D installer
+          installer/*.exe //S
+          for i in $(seq 60); do [ -f "$LOCALAPPDATA/kicad-hub/kicad-hub.exe" ] && break; sleep 1; done
+          ls "$LOCALAPPDATA/kicad-hub"
+      - name: KiCad
+        run: |
+          choco install kicad -y --no-progress --limit-output | tail -5
+          ls "/c/Program Files/KiCad"/*/bin/*.exe
+      - name: KiCad's settings, as after its first start
+        run: |
+          v=$(ls "/c/Program Files/KiCad" | sort -V | tail -1)
+          dir="$APPDATA/kicad/$v"
+          mkdir -p "$dir"
+          cat > "$dir/kicad_common.json" <<'JSON'
+          {"api": {"enable_server": true}, "graphics": {"canvas_type": 2},
+           "do_not_show_again": {"data_collection_prompt": true, "update_check_prompt": true, "zone_fill_warning": true}}
+          JSON
+          cp "/c/Program Files/KiCad/$v/share/kicad/template/"{sym,fp}-lib-table "$dir/"
+          ls -la "$dir"
+      - name: Try it
+        run: |
+          npm install --no-save --no-audit --no-fund playwright@1.56.1 2>&1 | tail -1
+          node app/tests/windows/real.mjs shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-real
+          path: shots/
+          if-no-files-found: ignore
