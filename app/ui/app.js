@@ -27,6 +27,7 @@ let notice = null; // {ok, message, id}: the answer of the last Show in KiCad
 let orderNote = ""; // why Prepare the order or Show the fab package could not start
 let saving = null; // the Save version dialog: {message, name, email, who, error, busy}
 let naming = null; // the Start a change dialog: {name, error}
+let joining = null; // the Put it on GitHub dialog: {address, checks, error, busy}
 let versionsNote = null; // {ok, message}: the answer of the last version action
 let versionsBusy = false;
 let closing = null; // KiCad has the project open: {what, name, args} of the action waiting for it
@@ -352,7 +353,8 @@ function reviewButtons(v) {
   if (v.remote) {
     out += b("send", onChange ? "Send for review" : "Send to GitHub", onChange && v.ahead);
     out += b("update", "Update", v.behind);
-  }
+    if (v.github && v.checks === false && !onChange) out += b("checks", "Check it on GitHub too");
+  } else if (!onChange) out += b("github", "Put it on GitHub");
   if (onChange && v.github) out += b("accept", "Accept change");
   if (onChange) out += b("main", `Back to ${v.default}`);
   return out;
@@ -369,6 +371,28 @@ function changeDialog() {
     ${naming.error ? `<p class="said bad" role="alert">${esc(naming.error)}</p>` : ""}
     <div class="modal-buttons"><button type="button" class="pill" data-act="change-cancel">Cancel</button>
       <button type="button" class="pill primary" data-act="change-go">Start the change</button></div>
+  </div></div>`;
+}
+
+/** The repository is created on GitHub's own page, signed in there: the app keeps no token. */
+function githubDialog() {
+  if (!joining) return "";
+  const busy = joining.busy ? "disabled" : "";
+  return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="github-title"><div class="modal-card">
+    <h2 id="github-title">Put it on GitHub</h2>
+    <p class="muted">GitHub keeps a copy of every version, and others can see the board and review your changes. It needs a
+      GitHub account, which is free.</p>
+    <ol class="steps"><li><p>Create the repository on GitHub, in your browser. The name and "private" are filled in:
+          leave the rest as it is and press "Create repository".</p>
+        <button type="button" class="pill" data-act="github-new" ${busy}>Create it on GitHub</button></li>
+      <li><label class="field"><span>Copy that page's address and paste it here</span>
+        <input id="github-address" value="${esc(joining.address || "")}" placeholder="https://github.com/ana/riego" spellcheck="false" autocomplete="off"></label></li></ol>
+    <label class="tick"><input type="checkbox" id="github-checks" ${joining.checks ? "checked" : ""}>
+      <span>Check the board on GitHub too, each time you send it: errors, parts, prices and the files for the factory</span></label>
+    ${joining.error ? `<p class="said bad" role="alert">${esc(joining.error)}</p>` : ""}
+    <div class="modal-buttons"><button type="button" class="pill" data-act="github-cancel" ${busy}>Cancel</button>
+      <button type="button" class="pill primary" data-act="github-go" ${busy}>${joining.busy ? "Sending…" : "Put it on GitHub"}</button></div>
+    ${joining.busy ? `<p class="muted" role="status">If GitHub asks you to sign in, a window or your browser opens.</p>` : ""}
   </div></div>`;
 }
 
@@ -772,8 +796,9 @@ function render() {
   }
   const focused = document.activeElement && document.activeElement.id;
   if (naming) { const el = document.getElementById("change-name"); if (el) naming.name = el.value; }
-  root.innerHTML = state.project ? project() + saveDialog() + changeDialog() + (closeDialog() || conflictDialog()) : welcome();
-  if (focused && (saving || naming || focused === "parts-filter")) {
+  if (joining) readJoining();
+  root.innerHTML = state.project ? project() + saveDialog() + changeDialog() + githubDialog() + (closeDialog() || conflictDialog()) : welcome();
+  if (focused && (saving || naming || joining || focused === "parts-filter")) {
     const el = document.getElementById(focused);
     if (el) { el.focus(); if (focused === "parts-filter") el.setSelectionRange(el.value.length, el.value.length); }
   }
@@ -835,6 +860,14 @@ document.addEventListener("click", (ev) => {
     document.getElementById("change-name").focus();
   } else if (el.dataset.act === "change-cancel") { naming = null; render(); }
   else if (el.dataset.act === "change-go") changeGo();
+  else if (el.dataset.act === "github") {
+    joining = { address: "", checks: true };
+    render();
+    document.querySelector("[data-act='github-new']").focus();
+  } else if (el.dataset.act === "github-cancel") { joining = null; render(); }
+  else if (el.dataset.act === "github-new") newRepository();
+  else if (el.dataset.act === "github-go") githubGo();
+  else if (el.dataset.act === "checks") versionAct("add_checks");
   else if (el.dataset.act === "send") versionAct("send_review");
   else if (el.dataset.act === "update") versionAct("update_project");
   else if (el.dataset.act === "main") versionAct("back_to_main");
@@ -930,7 +963,43 @@ async function changeGo() {
   render();
 }
 
+function readJoining() {
+  const address = document.getElementById("github-address"), checks = document.getElementById("github-checks");
+  if (address) Object.assign(joining, { address: address.value, checks: checks.checked });
+}
+
+async function newRepository() {
+  readJoining();
+  joining.error = "";
+  try {
+    await core.invoke("new_repository", {});
+  } catch (e) {
+    if (joining) joining.error = String(e && e.message ? e.message : e);
+  }
+  render();
+  const box = document.getElementById("github-address");
+  if (box) box.focus();
+}
+
+async function githubGo() {
+  readJoining();
+  Object.assign(joining, { busy: true, error: "" });
+  render();
+  try {
+    const r = await core.invoke("connect_github", { address: joining.address, checks: joining.checks });
+    joining = null;
+    versionsNote = { ok: true, message: r.message };
+  } catch (e) {
+    Object.assign(joining, { busy: false, error: String(e && e.message ? e.message : e) });
+  }
+  render();
+  const said = joining ? null : document.querySelector(".versions .said");
+  if (said) said.scrollIntoView({ block: "nearest" }); // the strip is the last thing on the page
+}
+
 document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && joining && !joining.busy) { joining = null; render(); }
+  if (ev.key === "Enter" && joining && !joining.busy && ev.target.id === "github-address") githubGo();
   if (ev.key === "Escape" && (saving || naming || closing)) { saving = null; naming = null; closing = null; render(); }
   if (ev.key === "Enter" && naming && ev.target.id === "change-name") changeGo();
 });

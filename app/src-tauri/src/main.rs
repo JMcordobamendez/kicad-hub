@@ -184,6 +184,17 @@ fn git_paths(dir: &Path, args: &[&str], paths: &[String]) -> Result<String, Stri
 /// ("hint: See the 'Note about fast-forwards'…").
 fn git_error(err: &str) -> String {
     let lines: Vec<&str> = err.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("hint:")).collect();
+    // GitHub's reason comes before git's own last words ("failed to push some refs", "Could
+    // not read from remote repository")
+    if let Some(l) = lines.iter().find(|l| l.contains("[remote rejected]")) {
+        if let Some((_, why)) = l.split_once(" (") {
+            return why.trim_end_matches(')').to_string();
+        }
+    }
+    let gone = ["Repository not found", "does not appear to be a git repository"];
+    if let Some(l) = lines.iter().find(|l| gone.iter().any(|g| l.contains(g))) {
+        return l.trim_start_matches("remote: ").trim_start_matches("ERROR: ").trim_start_matches("fatal: ").to_string();
+    }
     let line = lines.iter().rev().find(|l| l.starts_with("fatal:") || l.starts_with("error:")).or(lines.last());
     let line = line.copied().unwrap_or("git failed");
     line.trim_start_matches("fatal: ").trim_start_matches("error: ").to_string()
@@ -784,7 +795,7 @@ fn send_for_review(project: &Project, open: &dyn Fn(&str) -> Result<(), String>)
         return Err("Save a version first: Send for review sends the saved versions.".into());
     }
     if !v.get("remote").and_then(Value::as_bool).unwrap_or(false) {
-        return Err("This project is not on GitHub yet. Put it there once (the manual's first steps), then try again.".into());
+        return Err("This project is not on GitHub yet: press Put it on GitHub first.".into());
     }
     let (branch, default, github) = (text(&v, "branch"), text(&v, "default"), text(&v, "github"));
     if branch.is_empty() {
@@ -800,11 +811,144 @@ fn send_for_review(project: &Project, open: &dyn Fn(&str) -> Result<(), String>)
     Ok("Sent to GitHub.".into())
 }
 
+const CHECKS: &str = include_str!("../../../template/.github/workflows/kicad.yml");
+const CLEANUP: &str = include_str!("../../../template/.github/workflows/kicad-hub-cleanup.yml");
+
+/// A repository's address from what the user pastes: the browser's address bar, the green
+/// button's (https or SSH), or "ana/riego".
+fn repository_address(pasted: &str) -> Result<String, String> {
+    const WHAT: &str = "Paste the repository's address, like https://github.com/ana/riego";
+    let pasted = pasted.trim();
+    let ssh = pasted.strip_prefix("git@github.com:");
+    let rest = ssh.unwrap_or_else(|| {
+        let p = pasted.strip_prefix("https://").or_else(|| pasted.strip_prefix("http://")).unwrap_or(pasted);
+        let p = p.strip_prefix("www.").unwrap_or(p);
+        p.strip_prefix("github.com/").unwrap_or(p)
+    });
+    let mut parts = rest.split(['/', '?', '#']);
+    let (owner, name) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    let name = name.strip_suffix(".git").unwrap_or(name);
+    let fine = |s: &str, more: &str| !s.is_empty() && !s.starts_with(['-', '.'])
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || more.contains(c));
+    if !fine(owner, "-") || !fine(name, "-_.") {
+        return Err(WHAT.into());
+    }
+    Ok(if ssh.is_some() { format!("git@github.com:{owner}/{name}.git") } else { format!("https://github.com/{owner}/{name}.git") })
+}
+
+/// GitHub's page to create a repository, with the board's name and "private" filled in.
+fn new_repository_url(name: &str) -> String {
+    let name: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '-' }).collect();
+    format!("https://github.com/new?name={}&visibility=private", name.trim_matches(['-', '.']))
+}
+
+/// The branch the checks and the first sending are for; not from a change, which joins it later.
+fn on_default(project: &Project) -> Result<String, String> {
+    let v = versions_of(project);
+    if unsaved(&v) {
+        return Err("Save a version first: only saved versions go to GitHub.".into());
+    }
+    let (branch, default) = (text(&v, "branch"), text(&v, "default"));
+    if branch.is_empty() {
+        return Err("Save a first version, then try again.".into());
+    }
+    // a repository with one branch of another name has no default yet: that one is
+    if branch != default && exists(Path::new(&project.work), &format!("refs/heads/{default}")) {
+        return Err(format!("You are on a change. Press Back to {default} first."));
+    }
+    Ok(branch)
+}
+
+/// The template's workflows in the repository, saved as a version of their own: GitHub then
+/// checks the board on every sending. False when some workflow already runs kicad-hub.
+fn write_checks(project: &Project, branch: &str) -> Result<bool, String> {
+    if versions_of(project).get("checks").and_then(Value::as_bool).unwrap_or(false) {
+        return Ok(false);
+    }
+    let work = Path::new(&project.work);
+    identity(work, None, None)?;
+    let folder = work.join(".github").join("workflows");
+    let mut main = CHECKS.replace("\r\n", "\n").replace("branches: [main]", &format!("branches: [\"{branch}\"]"));
+    let boards = git(work, &["ls-files"])?.lines().filter(|f| f.trim_end_matches('"').ends_with(".kicad_pro")).count();
+    if boards > 1 { // this one
+        let option = "          # project-dir: hardware/my-board   # only if the repository has more than one KiCad project\n";
+        let rel = serde_json::to_string(&project.rel).map_err(|e| e.to_string())?;
+        main = main.replace(option, &format!("          project-dir: {rel}\n"));
+    }
+    let mut written = vec![];
+    fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    for (names, content) in [(["kicad.yml", "kicad-hub.yml"], main.as_str()), (["kicad-hub-cleanup.yml"; 2], CLEANUP)] {
+        // never over a workflow of the user's
+        let Some(name) = names.iter().find(|n| !folder.join(n).exists()) else { continue };
+        fs::write(folder.join(name), content).map_err(|e| e.to_string())?;
+        written.push(format!(".github/workflows/{name}"));
+    }
+    if written.is_empty() {
+        return Err("The repository already has files with the names of the checks: see .github/workflows.".into());
+    }
+    let saved = git_paths(work, &["add", "-f"], &written)
+        .and_then(|_| git_paths(work, &["commit", "-q", "-m", "Check the board on GitHub"], &written));
+    if let Err(e) = saved {
+        for f in &written { // as if nothing had been tried
+            let _ = fs::remove_file(work.join(f));
+        }
+        let _ = git_paths(work, &["reset", "-q"], &written);
+        return Err(e);
+    }
+    Ok(true)
+}
+
+/// Put it on GitHub: the empty repository the user has just created there becomes this
+/// one's, with every version saved until now.
+fn put_on_github(project: &Project, url: &str, checks: bool) -> Result<String, String> {
+    let work = Path::new(&project.work);
+    if git(work, &["remote", "get-url", "origin"]).is_ok() {
+        return Err("This project is already connected to a repository.".into());
+    }
+    let branch = on_default(project)?;
+    let _turn = github_turn();
+    // asked before anything is written; signing in, when needed, happens here
+    let there = git(work, &["ls-remote", url]).map_err(|e| connect_error(&e))?;
+    if !there.is_empty() {
+        return Err("That repository is not empty. Create a new one, without README, .gitignore or license.".into());
+    }
+    let added = checks && write_checks(project, &branch)?;
+    git(work, &["remote", "add", "origin", url])?;
+    if let Err(e) = git(work, &["push", "-q", "-u", "origin", &branch]) {
+        let _ = git(work, &["remote", "remove", "origin"]); // to try again from the same dialog
+        return Err(connect_error(&e));
+    }
+    Ok(if added {
+        "It's on GitHub. The first check there takes about five minutes: see it in the repository's Actions tab.".into()
+    } else {
+        "It's on GitHub.".into()
+    })
+}
+
+fn connect_error(e: &str) -> String {
+    let has = |what: &[&str]| what.iter().any(|w| e.contains(w));
+    if has(&["could not read Username", "Authentication failed", "terminal prompts disabled"]) {
+        return "Git could not sign in to GitHub. Install Git for Windows (git-scm.com) with its credential manager, \
+                which asks in the browser, then try again.".into();
+    }
+    if has(&["ot found", "does not appear to be a git repository"]) {
+        return "GitHub doesn't find that repository, or your account can't see it. Check the address.".into();
+    }
+    if has(&["without `workflow` scope"]) {
+        return "GitHub didn't let this computer add the checks. Try again without them, and add them later.".into();
+    }
+    if has(&["email privacy"]) {
+        return "GitHub refused it because the versions carry an e-mail you keep private there. On github.com, in \
+                Settings → Emails, untick \"Block command line pushes that expose my email\", then try again.".into();
+    }
+    format!("GitHub did not take it: {e}")
+}
+
 fn push_error(e: &str) -> String {
     if e.contains("failed to push some refs") || e.contains("rejected") {
         return "GitHub has versions you don't have yet: press Update, then send again.".into();
     }
-    format!("GitHub did not take it: {e}")
+    connect_error(e)
 }
 
 /// Git keeps from overwriting a file with unsaved changes: the board's are saved by now, so
@@ -1071,6 +1215,27 @@ async fn send_review(app: AppHandle, shared: State<'_, Shared>) -> Result<Shown,
 }
 
 #[tauri::command]
+fn new_repository(shared: State<Shared>) -> Result<(), String> {
+    let project = shared.lock().unwrap().project.clone().ok_or("Choose a project first.")?;
+    open_url(&new_repository_url(&project.name))
+}
+
+#[tauri::command]
+async fn connect_github(app: AppHandle, shared: State<'_, Shared>, address: String, checks: bool) -> Result<Shown, String> {
+    let url = repository_address(&address)?;
+    version_action(app, shared.inner().clone(), move |p| put_on_github(p, &url, checks)).await
+}
+
+#[tauri::command]
+async fn add_checks(app: AppHandle, shared: State<'_, Shared>) -> Result<Shown, String> {
+    version_action(app, shared.inner().clone(), |p| {
+        let branch = on_default(p)?;
+        write_checks(p, &branch)?;
+        Ok("Added, and saved as a version. Press Send to GitHub: from then on, the board is checked there too.".into())
+    }).await
+}
+
+#[tauri::command]
 async fn update_project(app: AppHandle, shared: State<'_, Shared>, anyway: Option<bool>) -> Result<Shown, String> {
     version_action(app, shared.inner().clone(), move |p| update(p, anyway.unwrap_or(false))).await
 }
@@ -1305,7 +1470,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![get_state, choose_project, check_now, prepare_order, open_package, save_version,
                                                  keep_versions, new_change, send_review, update_project,
-                                                 keep_sides, back_to_main, open_review, get_board, see_changes, show_footprints,
+                                                 keep_sides, back_to_main, new_repository, connect_github, add_checks, open_review, get_board, see_changes, show_footprints,
                                                  set_theme,
                                                  set_mode, show_in_kicad])
         .run(tauri::generate_context!())
@@ -1531,6 +1696,19 @@ mod tests {
         assert!(push_error(&git_error(push)).contains("press Update"));
         assert_eq!(git_error("warning: x\nfatal: not a git repository\n"), "not a git repository");
         assert_eq!(git_error(""), "git failed");
+        // GitHub's own reasons, which git leaves above its last line
+        let refused = |why: &str| push_error(&git_error(&format!(
+            "remote: error\nTo https://github.com/a/b.git\n ! [remote rejected] main -> main ({why})\nerror: failed to push some refs to 'x'\n")));
+        assert!(refused("refusing to allow an OAuth App to create or update workflow `.github/workflows/kicad.yml` without `workflow` scope")
+            .contains("without them"));
+        assert!(refused("push declined due to email privacy restrictions").contains("Settings → Emails"));
+        assert_eq!(refused("protected branch hook declined"), "GitHub did not take it: protected branch hook declined");
+        let find = |err: &str| connect_error(&git_error(err));
+        for missing in ["remote: Repository not found.\nfatal: repository 'https://github.com/a/b.git/' not found\n",
+                        "ERROR: Repository not found.\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n"] {
+            assert!(find(missing).contains("doesn't find"), "{missing}");
+        }
+        assert!(find("fatal: could not read Username for 'https://github.com': terminal prompts disabled\n").contains("sign in"));
     }
 
     #[test]
@@ -1544,6 +1722,95 @@ mod tests {
     fn versions(p: &Project, v: Value) {
         fs::create_dir_all(Path::new(&p.work).join(OUT)).unwrap();
         fs::write(Path::new(&p.work).join(OUT).join("status.json"), serde_json::json!({"versions": v}).to_string()).unwrap();
+    }
+
+    #[test]
+    fn the_address_of_a_repository_as_people_paste_it() {
+        let https = "https://github.com/ana/riego.git";
+        for pasted in ["https://github.com/ana/riego", " https://github.com/ana/riego.git\n", "github.com/ana/riego/", "ana/riego",
+                       "https://github.com/ana/riego/tree/main?tab=readme", "http://www.github.com/ana/riego"] {
+            assert_eq!(repository_address(pasted).unwrap(), https, "{pasted}");
+        }
+        assert_eq!(repository_address("git@github.com:ana/riego.git").unwrap(), "git@github.com:ana/riego.git");
+        for bad in ["", "riego", "https://github.com/ana", "https://gitlab.com/ana/riego", "--upload-pack=x/y", "ana/-x", "ana/ri ego",
+                    "ext::sh -c x/y", "https://ana:secret@github.com/ana/riego"] {
+            assert!(repository_address(bad).is_err(), "{bad}");
+        }
+        assert_eq!(new_repository_url("Módulo riego & más"), "https://github.com/new?name=M-dulo-riego---m-s&visibility=private");
+    }
+
+    #[test]
+    fn a_project_put_on_github_with_its_checks() {
+        let root = tmp("github");
+        let origin = root.join("empty.git");
+        let url = origin.to_str().unwrap().to_string();
+        git(&root, &["init", "-q", "--bare", "-b", "main", &url]).unwrap();
+        let dir = root.join("riego");
+        fs::create_dir_all(&dir).unwrap();
+        let p = project_in(&dir);
+        start_versions(&p, Some("Ana".into()), Some("ana@example.com".into())).unwrap();
+        let p = resolve(&dir).unwrap();
+        let clean = serde_json::json!({"changed": [], "branch": "main", "default": "main", "checks": false});
+        versions(&p, serde_json::json!({"changed": [{"path": "riego.kicad_pcb"}], "branch": "main", "default": "main"}));
+        assert!(put_on_github(&p, &url, true).unwrap_err().starts_with("Save a version first"));
+        versions(&p, clean.clone());
+        let before = git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        let missing = root.join("missing.git");
+        assert!(put_on_github(&p, missing.to_str().unwrap(), true).unwrap_err().contains("doesn't find"));
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]).unwrap(), before); // nothing half done
+        assert!(git(&dir, &["remote"]).unwrap().is_empty());
+
+        assert!(put_on_github(&p, &url, true).unwrap().contains("Actions tab"));
+        let there = git(&origin, &["ls-tree", "-r", "--name-only", "main"]).unwrap();
+        assert!(there.contains(".github/workflows/kicad.yml") && there.contains("riego.kicad_pro"), "{there}");
+        let yml = fs::read_to_string(dir.join(".github/workflows/kicad.yml")).unwrap();
+        assert!(yml.contains("branches: [\"main\"]") && yml.contains("# project-dir:"), "{yml}");
+        assert!(put_on_github(&p, &url, true).unwrap_err().contains("already connected"));
+
+        // someone else's folder can't be sent over what is there
+        let other = root.join("other");
+        fs::create_dir_all(&other).unwrap();
+        start_versions(&project_in(&other), Some("Ana".into()), Some("ana@example.com".into())).unwrap();
+        let o = resolve(&other).unwrap();
+        versions(&o, clean);
+        assert!(put_on_github(&o, &url, true).unwrap_err().contains("not empty"));
+        assert!(!other.join(".github").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn checks_for_one_board_of_several_and_never_over_the_users_files() {
+        let root = tmp("checks");
+        let board = root.join("hardware").join("riego");
+        fs::create_dir_all(&board).unwrap();
+        fs::create_dir_all(root.join("other")).unwrap();
+        fs::create_dir_all(root.join(".github/workflows")).unwrap();
+        project_in(&board);
+        fs::write(root.join("other").join("b.kicad_pro"), "{}").unwrap();
+        fs::write(root.join(".github/workflows/kicad.yml"), "mine\n").unwrap();
+        git(&root, &["init", "-q", "-b", "trabajo"]).unwrap();
+        git(&root, &["config", "user.name", "Ana"]).unwrap();
+        git(&root, &["config", "user.email", "ana@example.com"]).unwrap();
+        git(&root, &["add", "-A"]).unwrap();
+        git(&root, &["commit", "-q", "-m", "First"]).unwrap();
+        fs::write(root.join("firmware.c"), "int x;").unwrap();
+        git(&root, &["add", "firmware.c"]).unwrap(); // staged by hand for another commit
+        let p = resolve(&board).unwrap();
+        versions(&p, serde_json::json!({"changed": [], "branch": "trabajo", "default": "main", "checks": false}));
+        let branch = on_default(&p).unwrap();
+        assert!(write_checks(&p, &branch).unwrap());
+        assert_eq!(fs::read_to_string(root.join(".github/workflows/kicad.yml")).unwrap(), "mine\n");
+        let yml = fs::read_to_string(root.join(".github/workflows/kicad-hub.yml")).unwrap();
+        assert!(yml.contains("branches: [\"trabajo\"]") && yml.contains("          project-dir: \"hardware/riego\"\n"), "{yml}");
+        assert_eq!(git(&root, &["show", "--name-only", "--format=", "HEAD"]).unwrap(),
+                   ".github/workflows/kicad-hub-cleanup.yml\n.github/workflows/kicad-hub.yml");
+        // from a change: main first
+        git(&root, &["switch", "-q", "-c", "usb"]).unwrap();
+        versions(&p, serde_json::json!({"changed": [], "branch": "usb", "default": "trabajo", "checks": false}));
+        assert!(on_default(&p).unwrap_err().contains("Back to trabajo"));
+        versions(&p, serde_json::json!({"changed": [], "branch": "trabajo", "default": "trabajo", "checks": true}));
+        assert!(!write_checks(&p, "trabajo").unwrap()); // already there
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

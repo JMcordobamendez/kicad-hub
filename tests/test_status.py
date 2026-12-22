@@ -297,6 +297,13 @@ class StatusCommandTest(EngineCase):
         self.assertEqual((v["branch"], v["github"], v["ahead"], v["changed"]),
                          ("move-usb", "https://github.com/ana/riego", 1, []))
 
+    def test_whether_github_checks_the_board(self):
+        self.assertFalse(kicad_hub.github_checks("."))
+        self.put(".github/workflows/ci.yml", "steps:\n  # - uses: JMcordobamendez/kicad-hub@v1\n  - uses: actions/checkout@v4\n")
+        self.assertFalse(kicad_hub.github_checks("."))
+        self.put(".github/workflows/kicad.yaml", "steps:\n  - uses: JMcordobamendez/kicad-hub@v1\n")
+        self.assertTrue(kicad_hub.github_checks("."))
+
     def test_outside_a_repository(self):
         self.assertEqual(self.status("--base", "none")[0], 0)
         v = self.load(".kicad-hub/status.json")["versions"]

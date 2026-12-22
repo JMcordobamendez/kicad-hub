@@ -564,8 +564,19 @@ developer wrote that KiCad 11 will not ship Python any more.
       the report counting unchecked datasheet links once by part and once by link.
       Still open: a `GET /main/$$:0:$$` 404 when the portal opens (probably the viewer's
       scripts)
-- [ ] "Prepare for GitHub" button: writes the workflow and the template files into the
-      project folder
+- [x] **"Put it on GitHub"** in the desktop app (in review, 2026-12-22; was the "Prepare for
+      GitHub" button of the plugin). Two steps: *Create it on GitHub* opens GitHub's own page
+      with the name and "private" filled in (no token in the app, as decided), and the
+      address pasted becomes the folder's `origin`; every version is sent. A tick, on by
+      default, saves the template's two workflows as a version of their own, with the
+      repository's main branch and, with several boards in it, this one's `project-dir`.
+      For a project already on GitHub without them: *Check it on GitHub too*. Refused: a
+      repository that is not empty, unsaved work, a change's branch; never over a workflow of
+      the user's; when GitHub says no, nothing is left half done and its reason is said in
+      plain words (also for Send for review, where a protected branch used to read "press
+      Update"). Not written: the rest of the template (requirements, issue forms, README).
+      Tried in the real app on Linux with git sending `github.com` to a local folder; not
+      against GitHub itself
 - [ ] Distribution: the ZIP is built on each release (done, see above); then a merge
       request to gitlab.com/kicad/addons/metadata. The price lookups count as "commercial
       services" there: write to plugins@kicad.org before submitting (the owner)

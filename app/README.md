@@ -23,6 +23,13 @@ the parts added, removed or changed. A folder that is not a git repository yet g
 its folder, and the libraries its tables name outside it; the rest of the repository
 (firmware, documents) is never saved from here.
 
+**Put it on GitHub** takes a project that is only on this computer there: a button opens
+GitHub's page to create the repository (name and "private" filled in), and the app
+connects the folder to the address pasted and sends every version. With the box ticked it
+also saves the workflows of `template/`, so GitHub checks the board on every sending; a
+project already on GitHub without them gets *Check it on GitHub too*. A repository that is
+not empty is refused, and a workflow of the user's is never written over.
+
 **Start a change, Send for review, Update, Accept change** work with GitHub without a
 terminal: a change is a branch; Send for review pushes it and opens GitHub's page to
 create the pull request; Update brings what others sent (on a change, main's too), and a
