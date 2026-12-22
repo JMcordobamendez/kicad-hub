@@ -22,7 +22,7 @@ const root = join(process.env.RUNNER_TEMP, "Mis placas ñ"); // a space and an a
 const [github, mine, ana] = ["github.git", "riego", "ana"].map((d) => join(root, d));
 const board = (work) => join(work, "hw", `${NAME}.kicad_pcb`);
 
-const git = (dir, ...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
+const git = (dir, ...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 const powershell = (script) => execFileSync("powershell", ["-NoProfile", "-Command", script], { encoding: "utf8" }).trim();
 
 function desktop(name) {
@@ -87,7 +87,7 @@ const settled = () => until("a finished check", async () => {
 try {
   await step("KiCad opens the board and says so with its lock file", async () => {
     openKiCad();
-    await until("KiCad's lock file", () => lock().length, 180);
+    await until("KiCad's lock file", () => lock().length, 90);
     await until("KiCad's API", () => inKiCad("print(len(b.get_footprints()))") > 0, 120);
     console.log(`     lock file: ${lock()[0]}`);
     desktop("1-kicad");
