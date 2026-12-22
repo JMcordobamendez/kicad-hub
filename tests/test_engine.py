@@ -1008,6 +1008,12 @@ class RunTest(EngineCase):
         self.assertIsInstance(order["seconds"], float)
         self.assertRegex(order["design"], "^[0-9a-f]{16}$")   # to tell when the board changed since
 
+    def test_the_cost_in_a_line(self):
+        cost = {"symbol": "$", "batches": [{"boards": 1, "each": 53.74}, {"boards": 100, "each": 1020.5}]}
+        self.assertEqual(kicad_hub.cost_line(cost),
+                         "Cost of the parts: $53.74 for one board, $1,020.50 each for 100")
+        self.assertEqual(kicad_hub.cost_line(None), "Cost of the parts: no prices this time")
+
     def test_no_base_and_most_steps_skipped(self):
         self.commit()
         code, out, err = self.run_all("--base", "none", "--skip", "datasheets,sourcing,package,requirements,portal")

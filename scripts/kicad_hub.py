@@ -814,6 +814,16 @@ def default_base():
 RUN_STEPS = ("datasheets", "sourcing", "package", "requirements", "portal")  # the ones --skip can leave out
 
 
+def cost_line(cost):
+    """"Cost of the parts: $53.74 for one board, $26.13 each for 10", from `status.order()`."""
+    batches = (cost or {}).get("batches")
+    if not batches:
+        return "Cost of the parts: no prices this time"
+    return "Cost of the parts: " + ", ".join(
+        f"{cost['symbol']}{b['each']:,.2f} " + ("for one board" if b["boards"] == 1 else f"each for {b['boards']}")
+        for b in batches)
+
+
 def cmd_run(args):
     """Every step, in the action's order, with this computer's KiCad: what a PC needs."""
     started = time.monotonic()
@@ -866,6 +876,7 @@ def cmd_run(args):
     if "sourcing" not in skip:
         step("Cost and stock")
         sourcing(folder, args.out, args.boards, args.currency, args.choices)
+        lines.append(cost_line(plain.order(args.out).get("cost")))
     zip_name = ""
     made = None
     if "package" not in skip and has_pcb:
