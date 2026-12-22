@@ -18,7 +18,7 @@ function changesText() {
 
 async function openChanges(what, who) {
   const mine = changes = { what, who: who && who !== "You" ? who : "", busy: true, pages: [], page: 0, show: "both", box: null, place: -1 };
-  changesFrom = document.activeElement;
+  changesFrom = whereFocus(document.getElementById("app"));
   renderChanges();
   try {
     const r = await core.invoke("see_changes", { what });
@@ -38,7 +38,7 @@ async function openChanges(what, who) {
 function closeChanges() {
   changes = null;
   renderChanges();
-  if (changesFrom && changesFrom.isConnected) changesFrom.focus();
+  if (changesFrom) goTo(document.getElementById("app"), changesFrom);
 }
 
 /** The part of the page with every change, with some air around it. */
@@ -79,6 +79,7 @@ function refilledNote() {
 
 function renderChanges() {
   changesBox.hidden = !changes;
+  document.getElementById("app").inert = !!changes;
   if (!changes) { changesBox.innerHTML = ""; return; }
   const text = changesText(), page = changes.pages[changes.page];
   let body;
@@ -103,6 +104,7 @@ function renderChanges() {
       ${page ? `<p class="changes-key"><span class="key-gone">${esc(text.gone || "Removed")}</span>
         <span class="key-new">${esc(text.new || "Added")}</span><span class="key-same">The same</span></p>` : ""}
       <button type="button" class="pill" data-ch="close">Close</button></div>${body}`;
+  changesBox.querySelector("[data-ch='close']").focus({ preventScroll: true });
 }
 
 function showBox(box) {

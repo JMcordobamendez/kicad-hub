@@ -132,7 +132,7 @@ class SentencesTest(Project):
         self.assertEqual(s["items"][0]["title"], "The hole of a GND via is too small")
         self.assertEqual(s["items"][0]["detail"], "The hole is 0.1 mm. The rules ask for at least 0.2 mm.")
         board = s["indicators"][1]
-        self.assertEqual((board["state"], board["count"], board["note"]), ("error", 2, "1 error, 1 to tidy"))
+        self.assertEqual((board["state"], board["count"], board["note"]), ("error", 1, "1 error, 1 to tidy"))
 
     def test_many_of_a_kind_make_one_row(self):
         self.drc([violation("drill_out_of_range", f"Hole size out of range (min hole 0.2000 mm; actual {a} mm)",
@@ -141,6 +141,22 @@ class SentencesTest(Project):
         self.assertEqual(len(rows), 1)
         self.assertEqual((rows[0]["ref"], rows[0]["title"], rows[0]["count"]), ("7 vias", "7 holes are too small", 7))
         self.assertEqual(rows[0]["detail"], "The smallest is 0.00001 mm. The rules ask for at least 0.2 mm.")
+
+    def test_rows_that_read_the_same_make_one(self):
+        self.drc([violation("silk_overlap", "Silkscreen overlap (silk clearance 0.15 mm; actual 0.002 mm)",
+                            ("Reference field of U1", "name-u1"), ("Reference field of TP2", "name-tp2")),
+                  violation("silk_overlap", "Silkscreen overlap (silk clearance 0.15 mm; actual 0.002 mm)",
+                            ("Reference field of U1", "name-u1"), ("Reference field of TP2", "name-tp2")),
+                  violation("silk_overlap", "Silkscreen overlap (silk clearance 0.1500 mm; actual 0.1378 mm)",
+                            ("Circle", "silk-tp2"), ("Reference field of U1", "name-u1"))])
+        s = self.build()
+        titles = [(r["title"], r["ref"], r["count"]) for r in s["items"]]
+        self.assertEqual(len(titles), 2, titles)
+        same = [r for r in s["items"] if r["count"] == 2]
+        self.assertEqual(len(same), 1, titles)
+        self.assertTrue(same[0]["title"].endswith("are stuck together (2 places)"))
+        self.assertEqual(set(same[0]["select"]), {"name-u1", "name-tp2"})
+        self.assertEqual(s["to_tidy"], 2)
 
     def test_unknown_kind_keeps_kicads_title(self):
         self.drc([violation("brand_new_check", "Something new (rule 'x' 1 mm; actual 2 mm)", ("Footprint J2", "fp-j2"))])

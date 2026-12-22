@@ -16,6 +16,9 @@ Windows Server machine with KiCad 10; not yet on many people's PCs.
 bottom) beside the BOM grouped by part. Point at a line and its parts light up on the
 board; click a part to find its line; tick lines as placed when assembling by hand.
 
+**Versions** has its own section, in both layouts: what is saved on this computer, the change
+you are on and what is on GitHub, each with its buttons.
+
 **Save version** keeps a version of the project (a git commit) with a sentence of what
 changed: the window lists the files changed since the last version, in plain words, and
 the parts added, removed or changed. A folder that is not a git repository yet gets
@@ -61,7 +64,7 @@ ticked.
 ```
 app/
   ui/                  the page: index.html, app.js, app.css, fonts.css
-    themes/            one file per theme, the 18 colours of each
+    themes/            one file per theme, the 18 colours of each and the errors' two
     fonts/             Bricolage Grotesque, Figtree, DM Mono (SIL OFL 1.1), bundled
   src-tauri/           the core (Rust, Tauri 2): settings, watching, running the engine
   python/              show_in_kicad.py: selects a row's items in KiCad (kicad-python)

@@ -28,13 +28,14 @@ let orderNote = ""; // why Prepare the order or Show the fab package could not s
 let saving = null; // the Save version dialog: {message, name, email, who, error, busy}
 let naming = null; // the Start a change dialog: {name, error}
 let joining = null; // the Put it on GitHub dialog: {address, checks, error, busy}
-let versionsNote = null; // {ok, message}: the answer of the last version action
+let versionsNote = null; // {ok, message, at}: the answer of the last version action, and the section it was asked from
 let versionsBusy = false;
 let closing = null; // KiCad has the project open: {what, name, args} of the action waiting for it
 let sides = {}; // path -> "mine" or "theirs": nothing chosen beforehand, one of the two is given up
 let sidesChosen = null; // the check (checked_at) whose conflicts were just settled: don't ask again
 let chooseNote = ""; // why the folder just picked can't be opened
-let view = "status"; // the section shown: "status" or "parts"
+let view = "status"; // the section shown: "status", "parts" or "versions"
+let themesOpen = false; // the theme picker, behind its button
 
 function esc(text) {
   return String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -48,7 +49,7 @@ const EXPAND = '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 2
 // --- pieces ---------------------------------------------------------------------------------
 
 function pad(ind) {
-  const what = { ok: "fine", todo: `${ind.count} to tidy`, error: `${ind.count}, with errors`, off: "not checked" }[ind.state];
+  const what = { ok: "fine", todo: `${ind.count} to tidy`, error: plural(ind.count, "error"), off: "not checked" }[ind.state];
   const inner = ind.state === "ok" ? CHECK : ind.state === "off" ? "–" : esc(ind.count);
   return `<span class="pad ${esc(ind.state)}" role="img" aria-label="${esc(ind.label)}: ${esc(what)}">${inner}</span>`;
 }
@@ -63,11 +64,13 @@ function summary(status) {
 
 function themePicker(where) {
   const current = state.theme in THEMES ? state.theme : "green";
-  return `<div class="themes"><span class="themes-label">Theme · <strong>${esc(THEMES[current].name)}</strong></span>
-    <div class="swatches">${Object.entries(THEMES).map(([key, t]) => `
-      <button type="button" class="swatch" data-theme="${key}" aria-label="${esc(t.name)} theme"
-        aria-pressed="${key === current}"><span style="background:${t.mask};border-color:${t.pad}"></span></button>`).join("")}
-    </div></div>`.replace('class="themes"', `class="themes" data-where="${where}"`);
+  const dot = (t) => `<span class="swatch-dot" style="background:${t.mask};border-color:${t.pad}"></span>`;
+  const swatches = `<div class="swatches">${Object.entries(THEMES).map(([key, t]) => `
+      <button type="button" class="swatch" data-theme="${key}" aria-label="${esc(t.name)} theme" title="${esc(t.name)}"
+        aria-pressed="${key === current}">${dot(t)}</button>`).join("")}</div>`;
+  if (where === "welcome") return `<div class="themes"><span class="themes-label">Theme · <strong>${esc(THEMES[current].name)}</strong></span>${swatches}</div>`;
+  return `<div class="themes"><button type="button" class="theme-button" data-act="themes" aria-expanded="${themesOpen}">
+    ${dot(THEMES[current])}Theme</button>${themesOpen ? swatches : ""}</div>`;
 }
 
 function clock(iso) {
@@ -113,10 +116,9 @@ function meta(status) {
     .filter(Boolean).map(esc).join(" · ");
 }
 
-function rowsCard(status) {
+function rowsCards(status) {
   const items = (status && status.items) || [];
   const canShow = state.features && state.features.show_in_kicad;
-  const anyError = items.some((i) => i.blocking);
   let body;
   if (!state.problem && status && status.state === "conflict") {
     body = `<p class="empty">${state.checking ? "Checking with the files you kept…" : esc(status.detail)}</p>`;
@@ -129,23 +131,33 @@ function rowsCard(status) {
   } else if (!items.length) {
     body = `<p class="empty">Nothing to tidy up.</p>`;
   } else {
-    body = `<ul class="rows">${items.map((it) => {
-      const show = canShow && ((it.select || []).length || (it.footprints || []).length);
-      const button = show ? `<button type="button" class="pill soft show" data-id="${esc(it.id)}">Show in KiCad</button>` : "";
-      const said = notice && notice.id === it.id
-        ? `<span class="said ${notice.ok ? "good" : "bad"}" role="status">${esc(notice.message)}</span>` : "";
-      return `<li class="row${it.blocking ? " blocking" : ""}${show ? " can-show" : ""}" data-id="${esc(it.id)}">
-        <span class="chip">${esc(it.ref || AREA_LABEL[it.area] || "")}</span>
-        <span class="row-text"><span class="row-title">${esc(it.title)}</span>
-          ${it.blocking ? '<span class="flag full-only">Fix before ordering</span>' : ""}
-          ${it.detail ? `<span class="row-detail">${esc(it.detail)}</span>` : ""}${said}</span>${button}</li>`;
-    }).join("")}</ul>`;
-    if (canShow) body += `<p class="foot-note side-only">Tap one and KiCad selects it on the board.</p>`;
+    const stop = items.filter((i) => i.blocking), rest = items.filter((i) => !i.blocking);
+    const foot = canShow ? `<p class="foot-note side-only">Tap one and KiCad selects it on the board.</p>` : "";
+    return `<div class="lists">
+      ${stop.length ? listCard("stop", "Fix before ordering", "The board can't be ordered with these.", rows(stop, items, canShow) + foot) : ""}
+      ${rest.length ? listCard("tidy", "To tidy up", stop.length ? "These don't stop the order." : "None of this stops you ordering the board.",
+        rows(rest, items, canShow) + (stop.length ? "" : foot)) : ""}</div>`;
   }
-  const note = !items.length ? "" : anyError ? "Fix the ones marked first: they stop the order."
-    : "None of this stops you ordering the board.";
-  return `<section class="card" aria-labelledby="tidy"><div class="card-head"><h2 id="tidy">To tidy up</h2>
+  return `<div class="lists">${listCard("tidy", "To tidy up", "", body)}</div>`;
+}
+
+function listCard(id, title, note, body) {
+  return `<section class="card list-${id}" aria-labelledby="${id}"><div class="card-head"><h2 id="${id}">${title}</h2>
     ${note ? `<span class="muted">${note}</span>` : ""}</div>${body}</section>`;
+}
+
+function rows(some, all, canShow) {
+  return `<ul class="rows">${some.map((it) => {
+    const show = canShow && ((it.select || []).length || (it.footprints || []).length);
+    const button = show ? `<button type="button" class="pill soft show" data-id="${esc(it.id)}">Show in KiCad</button>` : "";
+    const said = notice && notice.id === it.id
+      ? `<span class="said ${notice.ok ? "good" : "bad"}" role="status">${esc(notice.message)}</span>` : "";
+    const twin = all.some((o) => o !== it && o.title === it.title); // only its detail tells it from the other
+    return `<li class="row${it.blocking ? " blocking" : ""}${show ? " can-show" : ""}${twin ? " twin" : ""}" data-id="${esc(it.id)}">
+      <span class="row-main"><span class="chip">${esc(it.ref || AREA_LABEL[it.area] || "")}</span>
+      <span class="row-text"><span class="row-title">${esc(it.title)}</span>
+        ${it.detail ? `<span class="row-detail">${esc(it.detail)}</span>` : ""}${said}</span></span>${button}</li>`;
+  }).join("")}</ul>`;
 }
 
 // --- the order --------------------------------------------------------------------------------
@@ -249,36 +261,87 @@ function versionsInfo() {
   return (state.status && state.status.versions) || null;
 }
 
-function versionsStrip() {
+/** The answer of the last version action, in the section it was asked from. */
+function versionsSaid() {
+  if (!versionsNote || versionsNote.at !== view) return "";
+  return `<p class="said versions-said ${versionsNote.ok ? "good" : "bad"}" role="status">${esc(versionsNote.message)}</p>`;
+}
+
+function say(ok, message) {
+  versionsNote = { ok, message, at: view };
+}
+
+function versionsCard(id, title, body, buttons = "") {
+  return `<section class="card versions-card" aria-labelledby="${id}"><div class="versions-text"><h2 id="${id}">${title}</h2>${body}</div>
+    ${buttons ? `<div class="versions-buttons">${buttons}</div>` : ""}</section>`;
+}
+
+const actButton = (act, label, strong) =>
+  `<button type="button" class="pill${strong ? " strong" : ""}" data-act="${act}" ${versionsBusy ? "disabled" : ""}>${label}</button>`;
+
+function versionsMain() {
   const v = versionsInfo();
-  if (!v) return "";
-  let text, button = "", chips = "";
-  if (!v.git) {
-    text = "Saving versions needs Git: install Git for Windows (git-scm.com), then open the app again.";
-  } else if (!v.repo) {
-    text = "This folder doesn't keep versions yet. Keep one each time the board is worth going back to.";
-    button = `<button type="button" class="pill" data-act="keep">Start keeping versions</button>`;
-  } else if (!(v.changed || []).length) {
-    text = v.head ? `${v.others ? "The board" : "Everything"} is saved as a version (${v.head}: ${v.head_message}).` : "Nothing to save yet.";
-  } else {
-    const n = v.changed.length;
-    text = v.head ? `You have changed ${words(n)} ${n === 1 ? "file" : "files"} since the last saved version (${v.head}).`
-      : `${plural(n, "file")} to save as the first version.`;
-    chips = `<div class="file-chips">${v.changed.slice(0, 8).map((f) =>
-      `<span class="file-chip" title="${esc(f.path)}">${esc(f.what)}${f.how !== "changed" ? ` · ${esc(f.how)}` : ""}</span>`).join("")}
-      ${n > 8 ? `<span class="file-chip">+${n - 8}</span>` : ""}</div>`;
-    button = `${v.head ? seeChanges("saved", v.changed) : ""}<button type="button" class="pill" data-act="save">Save version</button>`;
+  const head = `<header class="parts-head"><div><p class="meta">${meta(state.status)}</p><h1 class="parts-title">Versions</h1>
+    <p class="muted">Each one keeps the board as it was, with a note of what you changed.</p></div></header>`;
+  let cards;
+  if (!v) cards = versionsCard("v-here", "On this computer", `<span class="muted">${state.checking ? "Looking at your versions…" : "Your versions appear after the first check."}</span>`);
+  else if (!v.git) cards = versionsCard("v-here", "On this computer", `<span class="versions-line">Saving versions needs Git: install Git for Windows (git-scm.com), then open the app again.</span>`);
+  else if (!v.repo) {
+    cards = versionsCard("v-here", "On this computer", `<span class="versions-line">This folder doesn't keep versions yet. Keep one each time the board is worth going back to.</span>`,
+      actButton("keep", "Start keeping versions", true));
+  } else cards = hereCard(v) + (!v.head ? "" : onChange(v) ? changeCard(v) + githubCard(v) : githubCard(v) + changeCard(v));
+  return `${head}${bothBanner()}${bothSaid() ? "" : versionsSaid()}<div class="versions">${cards}</div>`;
+}
+
+function hereCard(v) {
+  const n = (v.changed || []).length;
+  const others = v.others ? `<span class="muted others">${plural(v.others, "file")} outside the board changed too (firmware, documents…): not saved from here.</span>` : "";
+  if (!n) {
+    const text = v.head ? `${v.others ? "The board" : "Everything"} is saved as a version (${v.head}: ${v.head_message}).` : "Nothing to save yet.";
+    return versionsCard("v-here", "On this computer", `<span class="versions-line">${esc(text)}</span>${others}`);
   }
-  const incoming = incomingLines(v);
-  const others = v.others ? `${plural(v.others, "file")} outside the board changed too (firmware, documents…): not saved from here.` : "";
-  const where = v.repo && v.head ? whereLine(v) : "";
-  return `<section class="versions full-only" aria-label="Versions"><div class="versions-text">
-    ${where ? `<span class="where">${esc(where)}</span>` : ""}
-    <span class="versions-line">${esc(text)}</span>${chips}
-    ${incoming.rest ? `<span class="incoming">${esc(incoming.rest)}${incoming.both ? "" : seeChanges("incoming", v.incoming, "See it")}</span>` : ""}
-    ${others ? `<span class="muted others">${esc(others)}</span>` : ""}
-    ${versionsNote ? `<span class="said ${versionsNote.ok ? "good" : "bad"}" role="status">${esc(versionsNote.message)}</span>` : ""}
-    </div><div class="versions-buttons">${button}${reviewButtons(v)}</div></section>`;
+  const text = v.head ? `You have changed ${words(n)} ${n === 1 ? "file" : "files"} since the last saved version (${v.head}).`
+    : `${plural(n, "file")} to save as the first version.`;
+  const chips = `<div class="file-chips">${v.changed.slice(0, 8).map((f) =>
+    `<span class="file-chip" title="${esc(f.path)}">${esc(f.what)}${f.how !== "changed" ? ` · ${esc(f.how)}` : ""}</span>`).join("")}
+    ${n > 8 ? `<span class="file-chip">+${n - 8}</span>` : ""}</div>`;
+  return versionsCard("v-here", "On this computer", `<span class="versions-line">${esc(text)}</span>${chips}${others}`,
+    `${v.head ? seeChanges("saved", v.changed) : ""}${actButton("save", "Save version", true)}`);
+}
+
+const onChange = (v) => !!v.branch && v.branch !== v.default;
+
+/** A change is a branch, said without the word: its steps in the order they are taken. */
+function changeCard(v) {
+  const main = esc(v.default || "main");
+  if (!onChange(v)) {
+    return versionsCard("v-change", "Changes for review", `<span class="where versions-line">You are on ${esc(v.branch || v.default || "main")}.</span>
+      <span class="muted">For something others should look at first, start a change: your versions go apart, and join ${main} once accepted.</span>`,
+      actButton("change", "Start a change"));
+  }
+  const wait = v.ahead ? ` ${plural(v.ahead, "version")} not sent for review yet.` : "";
+  const next = !v.remote ? `Nobody else can see it until the project is on GitHub: go back to ${main} and put it there.`
+    : `Send it for review. When it is fine, accept it on GitHub and come back to ${main}.`;
+  return versionsCard("v-change", "Changes for review", `<span class="where versions-line">You are on the change "${esc(v.branch)}".${wait}</span>
+    <span class="muted">${next}</span>`,
+    (v.remote ? actButton("send", "Send for review", v.ahead) : "") + (v.github ? actButton("accept", "Accept change") : "")
+      + actButton("main", `Back to ${main}`) + actButton("change", "Start another change"));
+}
+
+function githubCard(v) {
+  if (!v.remote) {
+    return versionsCard("v-github", "On GitHub", `<span class="versions-line">Not there yet: your versions are only on this computer.</span>
+      <span class="muted">On GitHub they are safe if this computer breaks, and others can see the board and review your changes.</span>`,
+      onChange(v) ? "" : actButton("github", "Put it on GitHub"));
+  }
+  const unsent = !onChange(v) && v.ahead ? `${plural(v.ahead, "version")} of yours not sent yet.` : "";
+  const news = v.behind ? `${plural(v.behind, "new version")} on GitHub: Update brings ${v.behind === 1 ? "it" : "them"} here.` : "";
+  const rest = incomingLines(v);
+  return versionsCard("v-github", "On GitHub", `<span class="github-line versions-line">${esc([news, unsent].filter(Boolean).join(" ") || (onChange(v) ? "Nothing new from others." : "Nothing new to bring or to send."))}</span>
+    ${rest.rest ? `<span class="incoming">${esc(rest.rest)}</span>` : ""}`,
+    (rest.rest && !rest.both ? seeChanges("incoming", v.incoming, "See it") : "") + actButton("update", "Update", v.behind)
+      + (onChange(v) ? "" : actButton("send", "Send to GitHub", v.ahead && !v.behind))
+      + (v.github && v.checks === false && !onChange(v) ? actButton("checks", "Check it on GitHub too") : ""));
 }
 
 const DRAWN_FILE = /\.kicad_(sch|pcb)$/;
@@ -288,14 +351,6 @@ function seeChanges(what, files, label = "See what changed") {
   if (!(files || []).some((f) => DRAWN_FILE.test(f.path))) return "";
   const who = listed([...new Set(files.filter((f) => DRAWN_FILE.test(f.path)).flatMap((f) => f.who || []))].sort());
   return `<button type="button" class="pill" data-see="${what}" data-who="${esc(who)}">${label}</button>`;
-}
-
-function whereLine(v) {
-  const onChange = v.branch && v.branch !== v.default;
-  let text = onChange ? `On the change "${v.branch}"` : `On ${v.branch || v.default}`;
-  if (v.ahead) text += ` · ${plural(v.ahead, "version")} not sent for review yet`;
-  if (v.behind) text += ` · ${plural(v.behind, "new version")} on GitHub: Update`;
-  return text + ".";
 }
 
 function listed(names) {
@@ -317,12 +372,18 @@ function incomingLines(v) {
   return { both: say(files.filter((f) => f.both), true), rest: say(files.filter((f) => !f.both), false) };
 }
 
-/** Under the headline, in both layouts: it can't wait at the bottom of the page. */
-function bothBanner() {
+function bothText() {
   const v = versionsInfo();
-  const both = v && !(v.conflicts || []).length ? incomingLines(v).both : "";
+  return v && !(v.conflicts || []).length ? incomingLines(v).both : "";
+}
+
+const bothSaid = () => !!(bothText() && versionsNote && versionsNote.at === view);
+
+/** Under the headline, in both layouts: it can't wait in another section. */
+function bothBanner() {
+  const v = versionsInfo(), both = bothText();
   if (!both) return "";
-  const said = versionsNote ? `<span class="both-said" role="status">${esc(versionsNote.message)}</span>` : "";
+  const said = bothSaid() ? `<span class="both-said" role="status">${esc(versionsNote.message)}</span>` : "";
   return `<section class="both" aria-label="Changed on both sides"><p role="status">${esc(both)}</p>
     ${seeChanges("incoming", v.incoming, "See it")}
     <button type="button" class="pill" data-act="update" ${versionsBusy ? "disabled" : ""}>Update</button>${said}</section>`;
@@ -342,22 +403,6 @@ function closeDialog() {
       <button type="button" class="pill" data-act="close-anyway">KiCad is already closed</button>
       <button type="button" class="pill primary" data-act="close-retry">Try again</button></div>
   </div></div>`;
-}
-
-function reviewButtons(v) {
-  if (!v.repo || !v.head) return "";
-  const busy = versionsBusy ? "disabled" : "";
-  const onChange = v.branch && v.branch !== v.default;
-  const b = (act, label, primary) => `<button type="button" class="pill${primary ? " strong" : ""}" data-act="${act}" ${busy}>${label}</button>`;
-  let out = b("change", "Start a change");
-  if (v.remote) {
-    out += b("send", onChange ? "Send for review" : "Send to GitHub", onChange && v.ahead);
-    out += b("update", "Update", v.behind);
-    if (v.github && v.checks === false && !onChange) out += b("checks", "Check it on GitHub too");
-  } else if (!onChange) out += b("github", "Put it on GitHub");
-  if (onChange && v.github) out += b("accept", "Accept change");
-  if (onChange) out += b("main", `Back to ${v.default}`);
-  return out;
 }
 
 function changeDialog() {
@@ -424,17 +469,18 @@ function conflictDialog() {
 async function versionAct(name, args) {
   closing = null;
   versionsBusy = true;
-  versionsNote = { ok: true, message: { send_review: "Sending…", update_project: "Updating…", back_to_main: "Switching…" }[name] || "Working…" };
+  say(true, { send_review: "Sending…", update_project: "Updating…", back_to_main: "Switching…" }[name] || "Working…");
   render();
   try {
     const r = await core.invoke(name, args || {});
-    versionsNote = r && r.message ? { ok: !!r.ok, message: r.message } : null;
+    versionsNote = null;
+    if (r && r.message) say(!!r.ok, r.message);
   } catch (e) {
     const message = String(e && e.message ? e.message : e);
     if (message.startsWith("kicad-open:")) {
       closing = { what: message.slice("kicad-open:".length), name, args: args || {} };
       versionsNote = null;
-    } else versionsNote = { ok: false, message };
+    } else say(false, message);
   }
   versionsBusy = false;
   render();
@@ -447,9 +493,9 @@ function keepSides(args) {
   });
 }
 
-function navSave() { // always in view, however long the list
+function navSave() { // in view from every section, however long the list; in Versions there is its own
   const v = versionsInfo();
-  if (!v || !v.repo || !(v.changed || []).length) return "";
+  if (view === "versions" || !v || !v.repo || !(v.changed || []).length) return "";
   return `<button type="button" class="pill nav-save" data-act="save">Save version · ${plural(v.changed.length, "file")}</button>`;
 }
 
@@ -502,6 +548,7 @@ async function saveGo() {
       : await core.invoke("save_version", { message: saving.message || "", ...args });
     saving = null;
     if (next && typeof next === "object") state = next;
+    say(true, "Version saved.");
   } catch (e) {
     const text = String(e && e.message ? e.message : e);
     const who = text.startsWith("identity:");
@@ -560,6 +607,9 @@ function sideCount(side) {
 /** "C_0805_2012Metric_Pad1.18x1.45mm_HandSolder" -> "C_0805": what one says of a footprint. */
 const shortFootprint = (name) => String(name || "").replace(/_\d+Metric.*$/, "");
 
+/** Long names break after "_" or "-", never in the middle of a word. */
+const breakable = (name) => esc(name).replace(/([_-])(?=\w)/g, "$1<wbr>");
+
 function partsMain() {
   if (core) loadBoard();
   const head = `<header class="parts-head"><div><h1 class="parts-title">Where each part goes</h1>
@@ -582,7 +632,7 @@ function partsMain() {
   const row = (g, i) => `<tr class="g-row${g.dnp ? " dnp" : ""}${placed.has(groupKey(g)) ? " placed" : ""}" data-g="${i}">
       <td>${g.dnp ? "" : `<input type="checkbox" data-place="${i}" aria-label="${esc(g.refs.join(", "))} placed" ${placed.has(groupKey(g)) ? "checked" : ""}>`}</td>
       <td class="refs">${esc(g.refs.join(" "))}</td>
-      <td class="val">${esc(g.value)}${g.footprint ? `<span class="fpname" title="${esc(g.footprint)}">${esc(shortFootprint(g.footprint))}</span>` : ""}</td>
+      <td class="val">${breakable(g.value)}${g.footprint ? `<span class="fpname" title="${esc(g.footprint)}">${breakable(shortFootprint(g.footprint))}</span>` : ""}</td>
       <td class="qty">${g.qty}</td>
       <td><button type="button" class="pill soft show-parts" data-g="${i}" aria-label="Show ${esc(g.refs.join(", "))} in KiCad">KiCad</button></td></tr>`;
   const lines = groups.map((g, i) => [g, i]);
@@ -592,7 +642,8 @@ function partsMain() {
       ${groups.some((g) => g.dnp) ? `<tr class="sep"><td colspan="5">Not fitted</td></tr>` +
         lines.filter(([g]) => g.dnp).map(([g, i]) => row(g, i)).join("") : ""}</tbody></table>`;
   const said = partsNote ? `<p class="said ${partsNote.ok ? "good" : "bad"}" role="status">${esc(partsNote.message)}</p>` : "";
-  return head + controls + `<div class="parts"><div class="board-panel">${boardSvg()}</div>
+  const [x0, y0, x1, y1] = board.bbox;
+  return head + controls + `<div class="parts${(x1 - x0) / (y1 - y0) > 1.6 ? " wide" : ""}"><div class="board-panel">${boardSvg()}</div>
     <div class="bom-panel">${said}${table}</div></div>`;
 }
 
@@ -742,14 +793,22 @@ function project() {
     </div>
   </nav>
   <main class="main">
-    <div class="side-tabs side-only" role="tablist">${sectionButtons("tab")}</div>
-    ${view === "parts" ? partsMain() : statusMain(s)}
+    <div class="side-tabs side-only" role="group" aria-label="Sections">${sectionButtons("tab")}</div>
+    ${view === "parts" ? partsMain() : view === "versions" ? versionsMain() : statusMain(s)}
   </main>`;
 }
 
+/** What waits in Versions, said on its button: news from others first. */
+function versionsBadge() {
+  const v = versionsInfo();
+  if (!v || !v.repo) return "";
+  const text = v.behind ? `${v.behind} new` : v.ahead && v.remote ? `${v.ahead} to send` : "";
+  return text && `<span class="badge">${text}</span>`;
+}
+
 function sectionButtons(cls) {
-  return [["status", "Status"], ["parts", "Parts"]].map(([key, label]) =>
-    `<button type="button" class="${cls}" data-view="${key}" ${view === key ? 'aria-current="page"' : ""}>${label}</button>`).join("");
+  return [["status", "Status"], ["parts", "Parts"], ["versions", "Versions"]].map(([key, label]) =>
+    `<button type="button" class="${cls}" data-view="${key}" ${view === key ? 'aria-current="page"' : ""}>${label}${key === "versions" ? versionsBadge() : ""}</button>`).join("");
 }
 
 function statusMain(s) {
@@ -769,14 +828,75 @@ function statusMain(s) {
       </div>
       ${summary(s)}
     </header>
-    ${bothBanner()}
+    ${bothBanner()}${bothSaid() ? "" : versionsSaid()}
     <div class="side-only">${summary(s)}</div>
-    <div class="columns">${rowsCard(s)}<div class="full-only order-col">${orderCard()}</div></div>
+    <div class="columns">${rowsCards(s)}<div class="full-only order-col">${orderCard()}</div></div>
     ${sideOrder()}
-    ${versionsStrip()}
     <div class="side-only side-versions">${sideSave()}</div>
     <div class="side-foot side-only">${themePicker("side")}</div>`;
 }
+
+// --- the keyboard ----------------------------------------------------------------------------
+// Every render makes the page again, and a check ends every time KiCad saves: without this,
+// whoever moves with the keyboard would be sent back to the start each time.
+
+const MARKS = ["data-act", "data-view", "data-theme", "data-id", "data-g", "data-place", "data-side", "data-see", "name", "value"];
+let lastFocus = null; // where the keyboard was, while its button is disabled or gone
+let dialogFrom = null; // what opened the dialog, to go back to it
+
+const dialogName = (root) => { const d = root.querySelector(".modal"); return d ? d.getAttribute("aria-labelledby") : ""; };
+
+/** How to find the focused element again once the page is made anew. */
+function whereFocus(root) {
+  const el = document.activeElement;
+  if (!el || el === document.body || !root.contains(el)) return lastFocus;
+  const sel = el.id ? `#${CSS.escape(el.id)}` : el.tagName.toLowerCase() + MARKS.filter((m) => el.hasAttribute(m) && !(m === "value" && el.type !== "radio"))
+    .map((m) => `[${m}="${CSS.escape(el.getAttribute(m))}"]`).join("");
+  const from = "selectionStart" in el ? [el.selectionStart, el.selectionEnd] : null;
+  return { sel, at: [...root.querySelectorAll(sel)].indexOf(el), from };
+}
+
+function goTo(root, where) {
+  const all = [...root.querySelectorAll(where.sel)];
+  const el = all[where.at] || all[0];
+  if (!el) return false;
+  if (el.tagName === "H1") el.tabIndex = -1;
+  el.focus({ preventScroll: true });
+  if (where.from && where.from[0] !== null && el === document.activeElement && el.value) el.setSelectionRange(...where.from);
+  return el === document.activeElement;
+}
+
+function putFocus(root, here, dialogBefore) {
+  if (document.activeElement && document.activeElement !== document.body) return; // in See what changed, over the page
+  const dialog = dialogName(root);
+  if (dialog && dialog !== dialogBefore) {
+    if (!dialogBefore) dialogFrom = here;
+    const first = root.querySelector(".modal input, .modal textarea") || root.querySelector(".modal button");
+    if (first) first.focus();
+    return;
+  }
+  if (!dialog && dialogBefore) { here = dialogFrom; dialogFrom = null; }
+  if (!here || goTo(root, here)) { lastFocus = null; return; }
+  const title = [...root.querySelectorAll("h1")].findIndex((h) => h.checkVisibility());
+  lastFocus = root.querySelector(here.sel) || dialog ? here : null; // disabled for now: back to it later
+  if (!lastFocus && title >= 0) goTo(root, { sel: "h1", at: title }); // gone: the section's title
+}
+
+const inReach = (box) => [...box.querySelectorAll("button, input, textarea, a[href]")].filter((el) => !el.disabled && el.checkVisibility());
+
+document.addEventListener("keydown", (ev) => { // Tab goes round inside a dialog, never behind it
+  if (ev.key !== "Tab") return;
+  const box = document.querySelector("#changes:not([hidden])") || document.querySelector(".modal");
+  if (!box) return;
+  const all = inReach(box), at = all.indexOf(document.activeElement);
+  if (!all.length) return;
+  if (at < 0 || at === (ev.shiftKey ? 0 : all.length - 1)) {
+    ev.preventDefault();
+    all[ev.shiftKey ? all.length - 1 : 0].focus();
+  }
+}, true);
+
+document.addEventListener("pointerdown", () => { lastFocus = null; }, true);
 
 function render() {
   const root = document.getElementById("app");
@@ -794,14 +914,12 @@ function render() {
       if (el) saving[key] = el.value;
     }
   }
-  const focused = document.activeElement && document.activeElement.id;
   if (naming) { const el = document.getElementById("change-name"); if (el) naming.name = el.value; }
   if (joining) readJoining();
+  const here = whereFocus(root), dialogBefore = dialogName(root);
   root.innerHTML = state.project ? project() + saveDialog() + changeDialog() + githubDialog() + (closeDialog() || conflictDialog()) : welcome();
-  if (focused && (saving || naming || joining || focused === "parts-filter")) {
-    const el = document.getElementById(focused);
-    if (el) { el.focus(); if (focused === "parts-filter") el.setSelectionRange(el.value.length, el.value.length); }
-  }
+  for (const el of root.querySelectorAll(".nav, .main")) el.inert = !!dialogName(root); // under a dialog, not reachable
+  putFocus(root, here, dialogBefore);
   if (view === "parts") applyParts();
 }
 
@@ -842,7 +960,15 @@ document.addEventListener("click", (ev) => {
   } else if (el.dataset.see) openChanges(el.dataset.see, el.dataset.who);
   else if (el.dataset.act === "choose") chooseProject();
   else if (el.dataset.act === "check") act("check_now");
-  else if (el.dataset.view) { view = el.dataset.view; partsHover = null; render(); window.scrollTo(0, 0); }
+  else if (el.dataset.view) {
+    view = el.dataset.view;
+    partsHover = null;
+    if (!versionsBusy) versionsNote = null;
+    else versionsNote.at = view; // still going: it is said where the user is
+    render();
+    window.scrollTo(0, 0);
+  }
+  else if (el.dataset.act === "themes") { themesOpen = !themesOpen; render(); }
   else if (el.dataset.side) { partsSide = el.dataset.side; render(); }
   else if (el.dataset.act === "unplace") { placed = new Set(); savePlaced(); render(); }
   else if (el.classList.contains("show-parts")) showParts(+el.dataset.g);
@@ -873,7 +999,7 @@ document.addEventListener("click", (ev) => {
   else if (el.dataset.act === "main") versionAct("back_to_main");
   else if (el.dataset.act === "accept") versionAct("open_review").then(() => {
     if (versionsNote === null) {
-      versionsNote = { ok: true, message: "GitHub opens in your browser: merge the change there once its checks are green, then come back and press Back to main." };
+      say(true, "GitHub opens in your browser: merge the change there once its checks are green, then come back and press Back to main.");
       render();
     }
   });
@@ -956,7 +1082,7 @@ async function changeGo() {
   try {
     const r = await core.invoke("new_change", { name });
     naming = null;
-    versionsNote = { ok: true, message: r.message };
+    say(true, r.message);
   } catch (e) {
     naming = { name, error: String(e && e.message ? e.message : e) };
   }
@@ -988,18 +1114,17 @@ async function githubGo() {
   try {
     const r = await core.invoke("connect_github", { address: joining.address, checks: joining.checks });
     joining = null;
-    versionsNote = { ok: true, message: r.message };
+    say(true, r.message);
   } catch (e) {
     Object.assign(joining, { busy: false, error: String(e && e.message ? e.message : e) });
   }
   render();
-  const said = joining ? null : document.querySelector(".versions .said");
-  if (said) said.scrollIntoView({ block: "nearest" }); // the strip is the last thing on the page
 }
 
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && joining && !joining.busy) { joining = null; render(); }
-  if (ev.key === "Enter" && joining && !joining.busy && ev.target.id === "github-address") githubGo();
+  // preventDefault: the dialog closes, the focus goes back to the button that opened it, and this same Enter would press it
+  if (ev.key === "Enter" && joining && !joining.busy && ev.target.id === "github-address") { ev.preventDefault(); githubGo(); }
   if (ev.key === "Escape" && (saving || naming || closing)) { saving = null; naming = null; closing = null; render(); }
-  if (ev.key === "Enter" && naming && ev.target.id === "change-name") changeGo();
+  if (ev.key === "Enter" && naming && ev.target.id === "change-name") { ev.preventDefault(); changeGo(); }
 });

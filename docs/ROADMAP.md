@@ -788,6 +788,15 @@ Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per P
       Not covered: signing in to GitHub (a local repository stood in for it) and the
       owner's own PC. Seen there: when KiCad fills the copper zones again, small changes all
       over the board join into one frame almost as big as the board (fixed, next item)
+- [x] **The page, reviewed by using it** (in review, 2026-12-22; owner's yes to all of it).
+      Versions is a section beside Status and Parts, also in the strip (it was at the bottom
+      of Status, four screens down on a board with errors); the list is two, "Fix before
+      ordering" and "To tidy up"; errors have a colour of their own (two more variables per
+      theme) besides the square pad; rows that read the same are one ("… (3 places)",
+      `status.once`), and a pad with errors counts only the errors, as the headline does.
+      Parts: a wide board goes over the list and stays in view, and names are never cut in
+      the middle of a word. Theme is a small button. The keyboard: every render keeps the
+      focus, Tab stays inside a dialog, and closing it goes back to what opened it
 - [x] **Frames where the change is** (#81, for v1.8.1, 2026-12-22; owner: "arregla el recuadro").
       Reproduced with KiCad 10.0.4 on the example: C25 moved 1.5 mm and the zones filled
       again gave one frame of 55 x 26 mm on six layers. KiCad draws the arcs of a zone with

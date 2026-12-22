@@ -1,4 +1,4 @@
-/* kicad-hub theme: Red. The 18 colours of the owner's spec; text on the mask is always #f4f5ef. */
+/* kicad-hub theme: Red. The 18 colours of the owner's spec and the errors' two; text on the mask is always #f4f5ef. */
 :root[data-theme="red"] {
   color-scheme: light;
   --ground: #f4eeec;
@@ -11,6 +11,8 @@
   --board: #a0312b;
   --pad: #e2a52b;
   --on-pad: #2a1d05;
+  --error: #bf3129;
+  --on-error: #ffffff;
   --ok: #2f6b4f;
   --link: #8a2a25;
   --tag: #f3e3b8;

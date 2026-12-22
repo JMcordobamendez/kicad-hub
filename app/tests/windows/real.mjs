@@ -82,10 +82,12 @@ const pending = () => git(mine, "status", "--porcelain", "--", "hw", ":(exclude)
 let page, browser;
 const status = () => JSON.parse(readFileSync(join(mine, ".kicad-hub", "status.json"), "utf8"));
 const settled = () => until("a finished check", async () => {
-  if (await page.isDisabled("[data-act='check']")) return false;
+  const checking = () => page.$eval("#app", (e) => e.classList.contains("checking")); // said in every section
+  if (await checking()) return false;
   await sleep(2500); // a save starts one a moment later
-  return !(await page.isDisabled("[data-act='check']"));
+  return !(await checking());
 }, 180);
+const section = (name) => page.click(`.nav [data-view='${name}']`);
 
 try {
   await step("KiCad opens the board and says so with its lock file", async () => {
@@ -131,6 +133,7 @@ b.update_items(f)
 b.save()
 print(f.reference_field.text.value, f.position.x / 1e6, f.position.y / 1e6)`).split(" ");
     console.log(`     moved ${moved.join(" ")}`);
+    await section("versions"); // and there it stays: the rest is about versions
     await until("the change in the app", () => page.isVisible(".versions [data-see='saved']"), 120);
     await settled();
     assert.deepEqual(status().versions.changed.map((f) => f.what).filter((w) => w === "Board"), ["Board"]);

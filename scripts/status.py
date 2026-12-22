@@ -538,6 +538,26 @@ def violation_rows(area, table, violations, index, refs, blocking_errors=True, s
     return rows
 
 
+def once(rows):
+    """Rows that read exactly the same, as one: three lines with "A power net has no source"
+    say no more than one, and nobody can tell them apart."""
+    alike = {}
+    for r in rows:
+        alike.setdefault((r["area"], r["kind"], r["blocking"], r["title"], r["detail"]), []).append(r)
+    out = []
+    for (area, kind, blocking, title, detail), same in alike.items():
+        if len(same) == 1:
+            out += same
+            continue
+        n = sum(r["count"] for r in same)
+        named = all(r["refs"] for r in same)  # a name of only some of the places would mislead
+        one = row(area, kind, blocking, f"{title} ({n} places)", detail,
+                  [ref for r in same for ref in r["refs"]] if named else [], [i for r in same for i in r["select"]],
+                  [f for r in same for f in r["footprints"]], n=n)
+        out.append({**same[0], **one})
+    return out
+
+
 GAPS = {"clearance", "copper_edge_clearance", "edge_clearance", "hole_clearance", "hole_to_hole",
         "courtyard_clearance", "silk_clearance", "silk_overlap", "silk_edge_clearance", "silk_board_edge_clearance",
         "diff_pair_gap_out_of_range"}
@@ -762,6 +782,7 @@ def build(project_dir, name, reports, base_ref="", required="Footprint,Datasheet
     rows += part_rows(head, required, index, check_caps)
     if "Datasheet" in required:
         rows += datasheet_rows(head, datasheets, index, optional, links)
+    rows = once(rows)
     rows.sort(key=lambda r: (not r["blocking"], ORDER.index(r["area"])))
 
     fitted = sum(1 for r in head.values() if blank(r.get("DNP")))
@@ -790,7 +811,8 @@ def build(project_dir, name, reports, base_ref="", required="Footprint,Datasheet
             note = notes["parts"] + (f" · {_note(area, mine)}" if mine else "")
         else:
             note = _note(area, mine) if mine else notes[area] if checked[area] else "not checked"
-        indicators.append({"id": area, "label": LABELS[area], "state": state, "count": len(mine), "note": note})
+        stop = sum(1 for r in mine if r["blocking"])  # with errors, the number is theirs, as in the headline
+        indicators.append({"id": area, "label": LABELS[area], "state": state, "count": stop or len(mine), "note": note})
     errors = sum(1 for r in rows if r["blocking"])
     return {
         "version": VERSION,

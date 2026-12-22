@@ -139,6 +139,8 @@ await test("side strip: header on the mask, the full window from its button", as
 
 await test("picking a theme changes it at once and tells the core", async () => {
   const page = await open(base);
+  assert.equal(await page.$(".nav .swatch"), null);                             // behind its button
+  await page.click(".nav [data-act='themes']");
   await page.click(".nav [aria-label='Matte black theme']");
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "black");
   assert.deepEqual((await page.evaluate(() => window.calls)).at(-1), ["set_theme", { theme: "black" }]);
@@ -146,12 +148,12 @@ await test("picking a theme changes it at once and tells the core", async () => 
   await page.close();
 });
 
-await test("errors come with their flag and the note changes", async () => {
+await test("errors have a list and a colour of their own", async () => {
   const status = fixture("status-example.json");
   const page = await open({ ...base, status });
   assert.match(await page.textContent(".head .headline"), /errors? to fix before you order/);
-  assert.match(await page.textContent(".card-head"), /Fix the ones marked first/);
-  assert.ok((await page.$$(".row.blocking .flag")).length > 0);
+  assert.deepEqual(await page.$$eval(".card-head h2", (e) => e.map((h) => h.textContent)), ["Fix before ordering", "To tidy up"]);
+  assert.equal(await page.locator(".list-stop .row:not(.blocking), .list-tidy .row.blocking").count(), 0);   // each in its list
   const square = await page.$$eval(".pad.error", (e) => e.length);
   assert.ok(square >= 1);
   if (shots) {
@@ -259,10 +261,12 @@ await test("an order that can't start says why, in the card", async () => {
 
 await test("versions: what changed, Save version asks what and who, then it is saved", async () => {
   const page = await open(base);
+  assert.equal(await page.textContent(".nav-save"), "Save version · 3 files");   // from every section but its own
+  await page.click(".nav [data-view='versions']");
   assert.equal(await page.textContent(".versions-line"), "You have changed three files since the last saved version (744cb38).");
   assert.deepEqual(await page.$$eval(".file-chip", (e) => e.map((x) => x.textContent)),
                    ["Board", "Schematic, Power sheet", "3D model · new"]);
-  assert.equal(await page.textContent(".nav-save"), "Save version · 3 files");   // also always in view
+  assert.equal(await page.$(".nav-save"), null);
   await page.click(".versions [data-act='save']");
   assert.match(await page.textContent(".save-what"), /Parts: 1 added \(C31\), 1 changed \(L2\)\./);
   if (shots) await page.screenshot({ path: join(shots, "save-dialog.png") });
@@ -286,6 +290,7 @@ await test("versions: what changed, Save version asks what and who, then it is s
 await test("versions: a folder without them, and errors in the dialog", async () => {
   const status = { ...fixture("status-tidy.json"), versions: { git: true, repo: false } };
   const page = await open({ ...base, status });
+  await page.click(".nav [data-view='versions']");
   assert.match(await page.textContent(".versions-line"), /doesn't keep versions yet/);
   await page.click("[data-act='keep']");
   assert.match(await page.textContent(".modal-card h2"), /Start keeping versions/);
@@ -302,9 +307,11 @@ await test("changes and review: where you are, the buttons, Start a change, Send
   status.versions = { ...status.versions, changed: [], branch: "move-usb", default: "main", remote: true,
                       github: "https://github.com/ana/riego", upstream: "origin/move-usb", ahead: 2, behind: 0, conflicts: [] };
   const page = await open({ ...base, status });
-  assert.equal(await page.textContent(".where"), 'On the change "move-usb" · 2 versions not sent for review yet.');
+  assert.equal(await page.textContent(".nav .badge"), "2 to send");
+  await page.click(".nav [data-view='versions']");
+  assert.equal(await page.textContent(".where"), 'You are on the change "move-usb". 2 versions not sent for review yet.');
   const buttons = await page.$$eval(".versions-buttons .pill", (e) => e.map((b) => b.textContent));
-  assert.deepEqual(buttons, ["Start a change", "Send for review", "Update", "Accept change", "Back to main"]);
+  assert.deepEqual(buttons, ["Send for review", "Accept change", "Back to main", "Start another change", "Update"]);
   assert.ok(await page.$eval("[data-act='send']", (b) => b.classList.contains("strong")));   // the next step
   await page.click("[data-act='change']");
   await page.fill("#change-name", "Move the USB connector");
@@ -312,13 +319,13 @@ await test("changes and review: where you are, the buttons, Start a change, Send
   await page.waitForSelector("#change-name", { state: "detached" });
   assert.deepEqual((await page.evaluate(() => window.calls)).at(-1), ["new_change", { name: "Move the USB connector" }]);
   await page.click("[data-act='send']");
-  await page.waitForSelector(".versions .said.good");
-  assert.equal(await page.textContent(".versions .said"), "done: send_review");
+  await page.waitForFunction(() => /send_review/.test(document.querySelector(".versions-said").textContent));
+  assert.equal(await page.textContent(".versions-said"), "done: send_review");
   await page.click("[data-act='accept']");
-  await page.waitForFunction(() => /merge the change there/.test(document.querySelector(".versions .said").textContent));
+  await page.waitForFunction(() => /merge the change there/.test(document.querySelector(".versions-said").textContent));
   await page.evaluate(() => { window.VERSION_ERROR = "Save a version first, then Update."; });
   await page.click("[data-act='update']");
-  await page.waitForSelector(".versions .said.bad");
+  await page.waitForSelector(".versions-said.bad");
   if (shots) await page.screenshot({ path: join(shots, "versions-change.png"), fullPage: true });
   await page.close();
 });
@@ -328,13 +335,14 @@ await test("on main without GitHub: no review buttons; with files changed on bot
   status.versions = { ...status.versions, changed: [], branch: "main", default: "main", remote: false, github: "",
                       upstream: "", ahead: 0, behind: 0, conflicts: [] };
   let page = await open({ ...base, status });
-  assert.deepEqual(await page.$$eval(".versions-buttons .pill", (e) => e.map((b) => b.textContent)), ["Start a change", "Put it on GitHub"]);
+  await page.click(".nav [data-view='versions']");
+  assert.deepEqual(await page.$$eval(".versions-buttons .pill", (e) => e.map((b) => b.textContent)), ["Put it on GitHub", "Start a change"]);
   await page.close();
   status.versions = { ...status.versions, remote: true, behind: 3,
                       incoming: [{ path: "hw/riego.kicad_pcb", what: "Board", who: ["Ana"], both: true }],
                       conflicts: [{ path: "hw/riego.kicad_pcb", what: "Board" }, { path: "hw/Power.kicad_sch", what: "Schematic, Power sheet" }] };
   page = await open({ ...base, status });
-  assert.match(await page.textContent(".where"), /3 new versions on GitHub: Update/);
+  assert.equal(await page.textContent(".nav .badge"), "3 new");
   assert.match(await page.textContent(".modal-card h2"), /Changed on both sides/);
   assert.ok(await page.isDisabled("[data-act='conflict-go']"));                 // nothing given up by default
   await page.check("input[name='side-0'][value='mine']");
@@ -423,10 +431,14 @@ await test("parts: the bottom, mirrored; finding a part; the strip", async () =>
   await page.close();
 });
 
-await test("versions in the strip: one button", async () => {
+await test("versions in the strip: Save at hand, and the whole section", async () => {
   const page = await open(base, 400, 1000);
+  await page.click(".side-tabs [data-view='versions']");
+  assert.ok(await page.isVisible(".versions [data-act='send'], .versions [data-act='github']"));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  if (shots) await page.screenshot({ path: join(shots, "versions-side.png"), fullPage: true });
+  await page.click(".side-tabs [data-view='status']");
   assert.equal(await page.textContent(".side-save"), "Save version · 3 files");
-  assert.equal(await page.isVisible(".versions"), false);
   await page.click(".side-save");
   assert.equal(await page.isVisible(".modal-card"), true);
   if (shots) await page.screenshot({ path: join(shots, "side-save.png"), fullPage: true });
@@ -477,6 +489,7 @@ await test("files outside the board are counted apart, and don't ask to be saved
   const versions = { git: true, repo: true, head: "744cb38", head_message: "Power", branch: "main", default: "main", remote: true,
                      changed: [], others: 3, conflicts: [], ahead: 0, behind: 0 };
   const page = await open({ ...base, status: { ...fixture("status-tidy.json"), versions } });
+  await page.click(".nav [data-view='versions']");
   assert.match(await page.textContent(".versions-line"), /^The board is saved as a version/);
   assert.match(await page.textContent(".others"), /^3 files outside the board changed too/);
   assert.equal(await page.$("[data-act='save']"), null);
@@ -497,8 +510,11 @@ await test("who changed what on GitHub, and what both have changed", async () =>
       { path: "hw/riego.kicad_pro", what: "Project settings", who: ["Ana"], both: false }] };
   const page = await open({ ...base, status: { ...fixture("status-tidy.json"), versions } });
   assert.match(await page.textContent(".both p"), /^Ana and Luis also changed the board on GitHub\. .*only one side will stay/);
+  await page.click(".nav [data-view='versions']");
   assert.equal(await page.textContent(".incoming"), "Ana changed the project settings on GitHub.");
+  assert.match(await page.textContent(".github-line"), /^3 new versions on GitHub: Update brings them here/);
   assert.ok(await page.$eval(".versions [data-act='update']", (b) => b.classList.contains("strong")));
+  await page.click(".nav [data-view='status']");
   if (shots) await page.screenshot({ path: join(shots, "incoming.png"), fullPage: true });
   await page.evaluate(() => { window.VERSION_ERROR = "Save a version first, then Update."; });
   await page.click(".both [data-act='update']");
@@ -518,11 +534,12 @@ await test("KiCad has the files open: close it, try again, or go on after a cras
   const versions = { ...fixture("status-tidy.json").versions, git: true, repo: true, head: "744cb38", changed: [], branch: "main",
                      default: "main", remote: true, ahead: 0, behind: 1, conflicts: [] };
   const page = await open({ ...base, status: { ...fixture("status-tidy.json"), versions } });
+  await page.click(".nav [data-view='versions']");
   await page.evaluate(() => { window.VERSION_ERROR = "kicad-open:board and the schematic"; });
   await page.click("[data-act='update']");
   await page.waitForSelector("#close-title");
   assert.equal(await page.textContent("#close-title"), "Close the board and the schematic in KiCad first");
-  assert.equal(await page.$(".versions .said"), null);                          // asked, not an error
+  assert.equal(await page.$(".versions-said"), null);                          // asked, not an error
   if (shots) await page.screenshot({ path: join(shots, "close-kicad.png") });
   await page.click("[data-act='close-retry']");                                 // still open: asked again
   await page.waitForSelector("#close-title");
@@ -546,6 +563,7 @@ await test("see what changed: pages, both versions, zoom, and back", async () =>
     changed: [{ path: "hw/riego.kicad_pcb", what: "Board", how: "changed" }] };
   const page = await open({ ...base, status: { ...fixture("status-tidy.json"), versions } });
   await page.evaluate((c) => { window.CHANGES = c; window.CHANGES_WAIT = new Promise((go) => { window.go = go; }); }, CHANGES);
+  await page.click(".nav [data-view='versions']");
   await page.click(".versions [data-see='saved']");
   assert.match(await page.textContent("#changes [role='status']"), /Drawing both versions/);
   await page.evaluate(() => window.go());
@@ -586,6 +604,7 @@ await test("copper in both versions is painted as the same, not as added", async
   await page.evaluate((c) => { window.CHANGES = c; }, { state: "done", pages: [
     { kind: "pcb", page: "F_Cu", title: "Top copper", state: "same", box: [0, 0, 60, 40], areas: [[0, 0, 60, 40]], outline: "", same: "",
       gone: '<path class="f" d="M 10 10 40 10 40 30 10 30 Z"/>', new: '<path class="f" d="M 20 10 50 10 50 30 20 30 Z"/>' }] });
+  await page.click(".nav [data-view='versions']");
   await page.click(".versions [data-see='saved']");
   await page.waitForSelector(".sheet");
   const at = await page.evaluate(() => [15, 30, 45].map((x) => {
@@ -613,6 +632,7 @@ await test("put it on GitHub: the repository, its address, and the checks", asyn
     changed: [], remote: false, github: "", checks: false };
   const page = await open({ ...base, status: { ...fixture("status-tidy.json"), versions } });
   const calls = () => page.evaluate(() => window.calls.slice(1));
+  await page.click(".nav [data-view='versions']");
   assert.equal(await page.locator("[data-act='send']").count(), 0);
   await page.click("[data-act='github']");
   await page.click("[data-act='github-new']");
@@ -630,7 +650,7 @@ await test("put it on GitHub: the repository, its address, and the checks", asyn
   await page.check("#github-checks");
   await page.press("#github-address", "Enter");
   await page.waitForSelector(".modal", { state: "detached" });
-  assert.match(await page.textContent(".versions .said"), /done: connect_github/);
+  assert.match(await page.textContent(".versions-said"), /done: connect_github/);
   assert.deepEqual((await calls()).filter(([n]) => /github|new_repository/.test(n)).map(([n, a]) => [n, a.address, a.checks]),
                    [["new_repository", undefined, undefined], ["connect_github", "ana/riego", false], ["connect_github", "ana/riego", true]]);
   // on GitHub already, without the checks: they are offered, but not from a change
@@ -668,6 +688,49 @@ await test("both sides of a conflict can be seen before choosing; what goes wron
   await page.click(".modal [data-see='conflict']");
   await page.waitForSelector(".changes-say:not([role])");
   assert.match(await page.textContent(".changes-refilled"), /again on 1 layer:/);
+  await page.close();
+});
+
+await test("with the keyboard: a check ending keeps the place, and a dialog keeps Tab inside", async () => {
+  const page = await open({ ...base, features: { show_in_kicad: true } });
+  const at = () => page.evaluate(() => { const e = document.activeElement; return e.dataset.act || e.dataset.id || e.id || e.tagName; });
+  await page.focus(".row[data-id='r3'] .show");
+  await page.evaluate((s) => window.pushState(s), { ...base, features: { show_in_kicad: true } });
+  assert.equal(await at(), "r3");
+  await page.focus("[data-act='check']");
+  await page.keyboard.press("Enter");                                           // disabled while it checks
+  await page.evaluate((s) => window.pushState(s), { ...base, checking: false });
+  assert.equal(await at(), "check");                                            // and back when it ends
+  await page.focus(".nav-save");
+  await page.keyboard.press("Enter");
+  assert.equal(await at(), "save-message");
+  const seen = new Set();
+  for (let i = 0; i < 8; i++) {
+    await page.keyboard.press("Tab");
+    assert.ok(await page.evaluate(() => !!document.activeElement.closest(".modal")));
+    seen.add(await at());
+  }
+  assert.ok(seen.has("save-cancel") && seen.has("save-go") && seen.has("save-message"));
+  await page.keyboard.press("Shift+Tab");
+  assert.ok(await page.evaluate(() => !!document.activeElement.closest(".modal")));
+  await page.keyboard.press("Escape");
+  assert.equal(await at(), "save");                                             // back to what opened it
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Moved the USB connector");
+  await page.click("[data-act='save-go']");
+  await page.waitForSelector(".modal", { state: "detached" });
+  assert.equal(await at(), "H1");                                               // its button is gone: the title
+  assert.equal(await page.textContent(".versions-said"), "Version saved.");
+  await page.close();
+});
+
+await test("two rows with the same title show their detail in the strip", async () => {
+  const status = fixture("status-tidy.json");
+  Object.assign(status.items[1], { title: "A power net has no source", detail: "On the Connectors sheet." });
+  Object.assign(status.items[2], { title: "A power net has no source", detail: "On the Power sheet." });
+  const page = await open({ ...base, status }, 400, 1000);
+  assert.deepEqual(await page.$$eval(".row-detail", (e) => e.filter((x) => x.checkVisibility()).map((x) => x.textContent)),
+                   ["On the Connectors sheet.", "On the Power sheet."]);
   await page.close();
 });
 
