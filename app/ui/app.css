@@ -180,6 +180,40 @@ h1, h2 { font-family: var(--display); font-weight: 700; margin: 0; }
 .versions .pill.strong { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
 .where { color: var(--muted); font-size: 14px; }
 .incoming { font-size: 14px; }
+.incoming .pill { min-height: 36px; margin-left: 10px; }
+/* --- See what changed: over everything, on paper in every theme */
+.changes { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--ground); }
+.changes-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 16px 24px; }
+.changes-head h2 { font-size: 24px; letter-spacing: -0.02em; }
+.changes-head .pill { margin-left: auto; }
+.changes-key { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 14px; }
+.changes-key span::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 6px; border-radius: 3px;
+  vertical-align: -1px; background: var(--key); }
+.key-gone { --key: #d3322a; }
+.key-new { --key: #0b8f4b; }
+.key-same { --key: #b9c1bc; }
+.changes-say { margin: 0; padding: 40px 24px; max-width: 60ch; font-size: 17px; }
+.changes-body { flex: 1; min-height: 0; display: flex; gap: 16px; padding: 0 24px 24px; }
+.changes-pages { flex: 0 0 210px; display: flex; flex-direction: column; gap: 6px; overflow: auto; }
+.changes-pages button { flex: none; display: flex; flex-direction: column; min-height: 52px; padding: 8px 16px; border: 0; border-radius: 16px;
+  background: var(--surface); text-align: left; cursor: pointer; justify-content: center; }
+.changes-pages button span { color: var(--muted); font-size: 13.5px; }
+.changes-pages button[aria-current] { background: var(--mask); color: var(--on-mask); }
+.changes-pages button[aria-current] span { color: var(--on-mask-muted); }
+.changes-stage { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.changes-tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.changes-not { padding: 0 8px; color: var(--muted); font-size: 13.5px; }
+.sheet { flex: 1; min-height: 0; width: 100%; border-radius: 24px; background: #fff; cursor: grab; touch-action: none; }
+.sheet:active { cursor: grabbing; }
+.sheet .f { fill: currentColor; fill-rule: evenodd; }
+.sheet .s { stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.sheet .s:not(.f) { fill: none; }
+.sheet .same { color: #a9b2ac; }
+.sheet.pcb .same { color: #cfd6d1; }
+.sheet .gone { color: #d3322a; }
+.sheet .new { color: #0b8f4b; }
+.sheet .places { fill: none; stroke: #e2a52b; }
+.sheet[data-show="before"] .new, .sheet[data-show="after"] .gone, .sheet:not([data-show="both"]) .overlap { display: none; }
 .both { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 16px 20px; border-radius: 24px;
   background: var(--pad); color: var(--on-pad); }
 .both p { flex: 1 1 260px; margin: 0; font-weight: 600; }
@@ -316,6 +350,9 @@ h1, h2 { font-family: var(--display); font-weight: 700; margin: 0; }
   .side-foot .swatch { color: var(--ink); }
   .side-foot .swatch span { width: 26px; height: 26px; }
   .columns { display: block; }
+  .changes-body { flex-direction: column; padding: 0 12px 12px; }
+  .changes-pages { flex: none; flex-direction: row; }
+  .changes-head { padding: 12px 16px; }
   .both { margin: 0 12px; }
   .side-order { margin: 0 16px; display: flex; flex-direction: column; gap: 8px; }
   .side-order .pill.primary { width: 100%; }

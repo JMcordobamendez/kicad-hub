@@ -8,8 +8,9 @@ one sentence, five indicators (Schematic, Board, In sync, Parts, Datasheets) and
 things to tidy up, the ones that stop an order first. Full window, or a 400 px strip down
 the right-hand side of the screen. Five themes.
 
-Roadmap phase 7E. **Preview**: the quick check, the window, *Show in KiCad* and *Prepare
-the order* work; the Windows installer (with its own Python) comes next.
+Roadmap phase 7E. **Preview**: the quick check, the window, *Show in KiCad*, *Prepare
+the order*, versions and the Windows installer (with its own Python) work, tried on a
+Windows Server machine with KiCad 10; not yet on many people's PCs.
 
 **Parts** shows where each part goes: the board drawn from the `.kicad_pcb` (top or
 bottom) beside the BOM grouped by part. Point at a line and its parts light up on the
@@ -32,6 +33,11 @@ looks for news on GitHub when a project opens and every ten minutes, and says wh
 changed the board. Accept change opens the pull
 request on GitHub to merge it there. The app keeps no GitHub token: Git for Windows signs
 in through the browser.
+
+**See what changed** draws the last saved version and the current one, one on top of the
+other: removed in red, added in green, the same in grey, for each schematic sheet and
+board layer that changed, with zoom and "Next place". Also what others sent before an
+Update, and both sides before keeping one (`kicad_hub.py changes`, `ui/changes.js`).
 
 **Prepare the order** runs the slow steps (`kicad_hub.py run --skip portal`: datasheet
 links, prices and stock, the fab package, requirements, report; about three minutes on a

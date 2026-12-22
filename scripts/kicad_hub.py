@@ -78,6 +78,7 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import board_view
 import bom_virtual
+import changes
 import detect
 import kicad
 import status as plain
@@ -1085,6 +1086,148 @@ def versions(name, reports, folder="."):
     return info
 
 
+CHANGES_FILE = "changes.json"
+DRAWN = (".kicad_sch", ".kicad_pro", ".kicad_wks", ".kicad_pcb")  # what a drawing is made from: symbols and
+DRAWINGS_KEPT = 8                                                # footprints are copied inside those files
+
+
+def design_files(name, ref=None):
+    """{path from the top of the repository: bytes} of a version's drawings, of the working
+    folder when `ref` is None. Of the boards, only the project's."""
+    listing = ("ls-tree", "-r", "-z", "--name-only", "--full-tree", ref) if ref else \
+        ("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    top = _git_out("rev-parse", "--show-toplevel") or "."
+    paths = [p for p in subprocess.run(["git", "-C", top, *listing], capture_output=True).stdout
+             .decode("utf-8", "replace").split("\0")
+             if p.endswith(DRAWN) and not plain.NEVER_SAVED.search(p)
+             and (not p.endswith(".kicad_pcb") or p.rsplit("/", 1)[-1] == f"{name}.kicad_pcb") and "\n" not in p]
+    files = {}
+    if not ref:
+        for p in paths:
+            try:
+                with open(os.path.join(top, p), "rb") as f:
+                    files[p] = f.read()
+            except OSError:
+                pass  # deleted since the last version
+    elif paths:
+        out = subprocess.run(["git", "-C", top, "cat-file", "--batch"], capture_output=True,
+                             input="".join(f"{ref}:{p}\n" for p in paths).encode()).stdout
+        at = 0
+        for p in paths:  # "<id> blob <size>\n<content>\n", in the order asked
+            end = out.index(b"\n", at)
+            header = out[at:end].split()
+            at = end + 1
+            if len(header) == 3 and header[1] == b"blob":
+                files[p] = out[at:at + int(header[2])]
+                at += int(header[2]) + 1
+    return {p: data.replace(b"\r\n", b"\n") for p, data in files.items()}
+
+
+def drawing_id(kind, name, files):
+    """The same when the drawing would be: the export of a version is made once."""
+    skip = ".kicad_pcb" if kind == "sch" else ".kicad_sch"
+    h = hashlib.sha1(f"{changes.EXPORT} {kind} {name}".encode())
+    for p in sorted(files):
+        if not p.endswith(skip):
+            h.update(f"\0{p}\0{len(files[p])}\0".encode() + files[p])
+    return h.hexdigest()[:16]
+
+
+def drawings(k, kind, folder, name, files, out):
+    """{file stem: SVG text} of the schematic's sheets ("sch") or the board's layers ("pcb")
+    of a version. Exported from a copy: KiCad may be saving the originals meanwhile."""
+    source = "/".join(p for p in (folder, f"{name}.kicad_{kind}") if p)
+    if source not in files:
+        return {}
+    target = f"{out}/cache/drawings/{kind}-{drawing_id(kind, name, files)}"
+    if not os.path.isdir(target):
+        copy, made = f"{target}.src", f"{target}.new"
+        for d in (copy, made):
+            shutil.rmtree(d, ignore_errors=True)
+            os.makedirs(d)
+        try:
+            for p, data in files.items():
+                os.makedirs(os.path.dirname(f"{copy}/{p}"), exist_ok=True)
+                with open(f"{copy}/{p}", "wb") as f:
+                    f.write(data)
+            options = ["--exclude-drawing-sheet"] if kind == "pcb" else []
+            if kind == "pcb":
+                copper = re.findall(rb'^\s*\(\d+ "([^"]*\.Cu)" ', files[source], re.M)
+                layers = [c.decode() for c in copper] + ["F.Silkscreen", "B.Silkscreen", "F.Mask", "B.Mask", "Edge.Cuts"]
+                options += ["--mode-multi", "--layers", ",".join(layers), "--black-and-white", "--page-size-mode", "0"]
+            k.run(kind, "export", "svg", *options, "-o", made, f"{copy}/{source}")
+            if not glob.glob(f"{made}/*.svg"):
+                raise StepError(f"KiCad could not draw the {'schematic' if kind == 'sch' else 'board'} of one of the versions.")
+            os.replace(made, target)
+        finally:
+            shutil.rmtree(copy, ignore_errors=True)
+            shutil.rmtree(made, ignore_errors=True)
+    os.utime(target)
+    pages = {}
+    for path in glob.glob(f"{glob.escape(target)}/*.svg"):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            pages[os.path.splitext(os.path.basename(path))[0]] = f.read()
+    main_first = sorted(pages, key=lambda s: (s != name, s.lower()))
+    return {stem: pages[stem] for stem in main_first}
+
+
+def compared_versions(what):
+    """(before, after) to compare, as commits; after is None for the files as they are now.
+    saved: since the last version. incoming: what others changed on GitHub since both sides
+    were the same (as of the last fetch). conflict: this side and the other one."""
+    commit = lambda ref: _git_out("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")  # noqa: E731
+    head = commit("HEAD")
+    if not head:
+        raise StepError("There is no saved version to compare with yet.")
+    if what == "saved":
+        return head, None
+    if what == "conflict":
+        other = commit("MERGE_HEAD")
+        if not other:
+            raise StepError("There is no update waiting for you to choose.")
+        return head, other
+    for ref in ("@{u}", f"origin/{default_base() or 'main'}"):
+        other = commit(ref)
+        since = _git_out("merge-base", "HEAD", other) if other else ""
+        if since and any(p.endswith(DRAWN) for p in
+                         _git_out("diff", "--name-only", "--no-renames", "-z", since, other).split("\0")):
+            return since, other
+    raise StepError("Nobody has changed the schematic or the board on GitHub since your version.")
+
+
+def cmd_changes(args):
+    """What changed between two versions, drawn, in <out>/changes.json (see changes.py)."""
+    started = time.monotonic()
+    os.makedirs(args.out, exist_ok=True)
+    out_file = f"{args.out}/{CHANGES_FILE}"
+    _remove(out_file)
+    try:
+        folder, name, _, _ = detect.detect(args.project_dir.strip(), ".", [args.out])
+        before, after = compared_versions(args.what)
+        prefix = _git_out("-C", folder, "rev-parse", "--show-prefix").rstrip("/")
+        k = make_kicad(args)
+        sides = [design_files(name, ref) for ref in (before, after)]
+        drawn = [{}, {}]
+        for kind in ("sch", "pcb"):
+            if drawing_id(kind, name, sides[0]) == drawing_id(kind, name, sides[1]):
+                continue
+            for side, files in zip(drawn, sides):
+                side[kind] = drawings(k, kind, prefix, name, files, args.out)
+        result = {"state": "done", "what": args.what, "name": name, "pages": changes.pages(name, *drawn)}
+        kept = sorted(glob.glob(f"{glob.escape(args.out)}/cache/drawings/*"), key=os.path.getmtime, reverse=True)
+        for old in kept[DRAWINGS_KEPT:]:
+            shutil.rmtree(old, ignore_errors=True)
+    except (StepError, detect.DetectError, kicad.KiCadNotFound) as e:
+        result = {"state": "failed", "what": args.what, "message": str(e), "pages": []}
+    result["seconds"] = round(time.monotonic() - started, 1)
+    write_json(out_file, result)
+    sys.stdout.flush()
+    print(result.get("message") or f"{len(result['pages'])} pages changed: {out_file} ({result['seconds']} s)")
+    for p in result["pages"]:
+        print(f"  {p['title']}: {len(p['areas'])} places")
+    return 0 if result["state"] == "done" else 1
+
+
 def cmd_status(args):
     """The quick check for the desktop app: ERC, DRC (with the board against the schematic),
     the BOM against main, missing fields and datasheets, in plain words in <out>/status.json.
@@ -1432,6 +1575,12 @@ def main(argv=None):
     t.add_argument("--dirs", default="", help="extra folders with datasheet files, comma-separated")
     t.add_argument("--tmp", default="", help="folder for temporary copies (default: the system's)")
     t.set_defaults(func=cmd_status)
+    w = sub.add_parser("changes", help="what changed in the schematic and the board, drawn, in <out>/changes.json")
+    w.add_argument("what", nargs="?", default="saved", choices=("saved", "incoming", "conflict"),
+                   help="saved: since the last version (commit) | incoming: by others, on GitHub | conflict: both "
+                        "sides of an unfinished update")
+    add_common(w)
+    w.set_defaults(func=cmd_changes)
     v = sub.add_parser("serve", help="serve the local portal on this computer (127.0.0.1 only)")
     v.add_argument("--out", default=".kicad-hub", help="the output folder `run` wrote (the portal is <out>/portal)")
     v.add_argument("--port", type=int, default=8000, help="port; 0 = any free one")

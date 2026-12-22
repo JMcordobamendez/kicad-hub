@@ -87,9 +87,10 @@ in the browser full of jargon) and commissioned a **desktop app beside KiCad** (
 2026-11-25): the quick check in plain words (`kicad_hub.py status`) and the app's window
 (`app/`), Show in KiCad, Prepare the order (#67–#70) and the Windows installer (#71) are
 merged; phase 7D done in the app (#72, #73). v1.6.0 published with the installer and the
-plugin (2026-11-28); v1.7.0 (2026-12-22) adds Parts and the review of the app. Next: the
-owner tries the installer on Windows with a real board (Show in KiCad, Send for review
-against GitHub). Left in B: before/after images without PIL, KiBot optional, small things.
+plugin (2026-11-28); v1.7.0 (2026-12-22) adds Parts and the review of the app; v1.8.0
+(2026-12-22) adds "See what changed" and safe updates, tried with the installer and KiCad
+open together on a real Windows. Next: the owner uses it on their own PC with a real board
+(above all Send for review, signed in to GitHub). Left in B: KiBot optional.
 Left in A: the template repository. Then versions without the terminal (D).
 
 **Legend:** green = done · orange = next / in progress · grey = planned ·
@@ -499,9 +500,19 @@ others: GitHub, as today, with a setup of three steps. Both run the same code.
 - [x] From the third run, small: the cost is in `run`'s final summary ("Cost of the parts:
       $53.74 for one board, $26.13 each for 10", 2026-12-22); the portal's pages carry the
       board's name in the browser's tab (already so in v1.7.0)
-- [ ] Before/after images and page renders **without PIL, numpy or `rsvg-convert` in
-      local mode** (see decisions): the browser compares the SVGs that `kicad-cli`
-      exports. CI keeps its PNG renders
+- [x] Before/after drawings **without PIL, numpy or `rsvg-convert` in local mode** (#80,
+      2026-12-22): `kicad_hub.py changes [saved | incoming | conflict]` exports the
+      sheets and layers of both versions with `kicad-cli` and `scripts/changes.py` compares
+      the SVGs piece by piece, not pixel by pixel (they are flat lists of strokes; only the
+      date differs between two exports of the same file): in both, only before, only after,
+      and where. Sharp at any zoom; a copper zone that was filled again shows only where its
+      shape differs. The app shows it ("See what changed" before saving, "See it" for what
+      others sent, "See both" before keeping one side). On the owner's 95-part board: 4 s
+      with the schematic and the board changed, 1 s when a version was drawn before (kept in
+      `.kicad-hub/cache/drawings/`, the last 8). The markup is rebuilt from numbers, never
+      copied, so a repository can't put a script in the app. CI keeps its PNG renders.
+      Not drawn, and the window says so: thickness, rules, net names, hidden properties.
+      Left: the same in the local portal's compare page, if anyone asks for it
 - [ ] KiBot optional (see decisions): schematic PDF from `kicad-cli sch export pdf`, BOM
       HTML from our own script, iBOM only where its generator is available
 - [x] `kicad-hub serve`: a small local server for the portal (it can't load its JSON and
@@ -621,7 +632,8 @@ merged only when the owner says; the owner's Windows PC session tries each build
       save and none after that, the strip on the right edge, back to the full window,
       the mode remembered; `cargo check` for Windows passes. Tests: the page in Chromium
       (`app/tests/ui.test.mjs`, 10 tests, every theme in both layouts) and the core
-      (`cargo test`), in CI's new `app` job. **Not tried on Windows yet**
+      (`cargo test`), in CI's new `app` job. Tried on a
+      real Windows on 2026-12-22 (see 7D, "The whole round on a real Windows")
 - [x] **4 · Prepare the order** (#70, 2026-11-28): the button runs `kicad_hub.py run
       --skip portal` (datasheet links, prices and stock, fab package, requirements, report);
       the card shows each step in plain words ("Getting prices and stock… (step 4 of 7)"),
@@ -730,7 +742,7 @@ Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per P
       checked yet. Tested with real git against a local remote standing in for GitHub
       (`cargo test`: a change sent, an update with the board changed on both sides);
       Start a change and Back to main tried in the app
-- [x] **Updates that lose nobody's work** (in review, 2026-12-22). Tried first with KiCad
+- [x] **Updates that lose nobody's work** (#78, 2026-12-22). Tried first with KiCad
       10.0.4's real windows and with git on the example board, and it was worse than thought:
       - KiCad does not notice that a file it has open changed on disk: no warning, and its
         next save puts the old file back, so what others did is undone and git shows it as
@@ -752,6 +764,18 @@ Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per P
         whose the other one is.
       Tried in the real app on Linux with two copies of the example and a local remote; the
       lock files were KiCad's own names, KiCad itself not open at the same time
+- [x] **The whole round on a real Windows** (2026-12-22; owner: "haz tú todas esas cosas").
+      A GitHub Windows Server 2025 machine with KiCad 10 and the installer built from #80,
+      both open on the example board in a folder with a space and an "ñ", the app's own
+      buttons pressed by Playwright and the parts moved through KiCad's API. All ten steps
+      pass: the app finds KiCad and checks the board, Show in KiCad selects, a part moved
+      and saved is seen by itself and drawn (5 s), Save version, Start a change, Send for
+      review, Update stops while KiCad has the board open and goes on once it is closed,
+      and "See both" before keeping one side. The test is in the branch `windows-real`
+      (`app/tests/windows/real.mjs` and its workflow, about 9 minutes), not in main.
+      Not covered: signing in to GitHub (a local repository stood in for it) and the
+      owner's own PC. Seen there: when KiCad fills the copper zones again, small changes all
+      over the board join into one frame almost as big as the board
 - [ ] Sign-in through Git for Windows (browser login and LFS included)
 - Before starting: the owner tries KiCad 10's own Version Control menu (commit, switch
   branch, default remote, file status icons; push, pull and merge not confirmed) to see
