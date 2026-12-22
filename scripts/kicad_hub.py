@@ -965,9 +965,33 @@ def conflicts(name):
             for p in _git_out("diff", "--name-only", "--diff-filter=U", "-z").split("\0") if p]
 
 
-def versions(name, reports):
+def board_paths(folder):
+    """What Save version looks at, as paths from the top of the repository: the project's
+    folder ("" = all of it) and the libraries its tables name outside it (a shared lib/).
+    A repository often has more than the board (firmware, documents)."""
+    prefix = _git_out("-C", folder, "rev-parse", "--show-prefix")
+    paths = {prefix}
+    for table in ("sym-lib-table", "fp-lib-table"):
+        try:
+            with open(os.path.join(folder, table), encoding="utf-8", errors="replace") as f:
+                uris = re.findall(r"\$\{KIPRJMOD\}/([^\")]+)", f.read())
+        except OSError:
+            continue
+        for uri in uris:
+            path = os.path.normpath(os.path.join(prefix, uri)).replace(os.sep, "/")
+            if path != "." and path.split("/")[0] != "..":  # else the whole repository, or out of it
+                paths.add(path)
+    return sorted(paths)
+
+
+def of_the_board(path, paths):
+    return any(p == "" or path == p or path.startswith(p.rstrip("/") + "/") for p in paths)
+
+
+def versions(name, reports, folder="."):
     """What the app's Save version needs: git there, a repository, the last saved version
-    and what changed since (files in plain words, parts)."""
+    and what changed since (files in plain words, parts). Only the board's files: "others"
+    counts the rest of the repository's, which the app neither saves nor waits for."""
     info = {"git": bool(shutil.which("git")), "repo": False}
     if not info["git"] or not _git_out("rev-parse", "--git-dir"):
         return info
@@ -977,12 +1001,14 @@ def versions(name, reports):
     info["head_message"] = _git_out("log", "-1", "--format=%s") if head else ""
     info["head_date"] = _git_out("log", "-1", "--format=%cI") if head else ""
     try:
-        r = subprocess.run(["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        r = subprocess.run(["git", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"],
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
         porcelain = r.stdout if r.returncode == 0 else ""
     except OSError:
         porcelain = ""
-    info["changed"] = plain.changed_files(porcelain, name)
+    changed, paths = plain.changed_files(porcelain, name), board_paths(folder)
+    info["changed"] = [f for f in changed if of_the_board(f["path"], paths)]
+    info["others"] = len(changed) - len(info["changed"])
     # branches and GitHub, for Start a change, Send for review, Update and Accept change
     branch = _git_out("rev-parse", "--abbrev-ref", "HEAD") if head else ""
     info["branch"] = "" if branch == "HEAD" else branch
@@ -1016,7 +1042,7 @@ def cmd_status(args):
     started = time.monotonic()
     out_file = f"{args.out}/{STATUS_FILE}"
     os.makedirs(args.out, exist_ok=True)
-    name = ""
+    folder, name = args.project_dir.strip() or ".", ""
     try:
         folder, name, has_pcb, note = detect.detect(args.project_dir.strip(), ".", [args.out])
         if note:
@@ -1030,7 +1056,7 @@ def cmd_status(args):
         if conflicts(name):  # KiCad can't open them until one side of each is kept
             result = plain.failed(name, "Keep one side of each file to go on.", folder,
                                   "Some files were changed on both sides.", "conflict")
-            result["versions"] = dict(versions(name, reports), bom=None)  # the BOMs there are of another check
+            result["versions"] = dict(versions(name, reports, folder), bom=None)  # the BOMs there are of another check
             _stamp(result, started)
             write_json(out_file, result)
             print(f"\n{name}: {result['headline']}")
@@ -1058,11 +1084,11 @@ def cmd_status(args):
                              args.datasheet_optional_refs, args.check_capacitor_voltage.strip().lower() == "true")
         result["kicad"] = k.where
         result["design"] = design
-        result["versions"] = versions(name, reports)
+        result["versions"] = versions(name, reports, folder)
     except Exception as e:  # whatever went wrong, the app must not go on showing the last result
         known = isinstance(e, (StepError, detect.DetectError, kicad.KiCadNotFound))
         result = plain.failed(name, str(e) if known else f"{type(e).__name__}: {e}")
-        result["versions"] = dict(versions(name, f"{args.out}/{QUICK_DIR}"), bom=None)  # saving still works
+        result["versions"] = dict(versions(name, f"{args.out}/{QUICK_DIR}", folder), bom=None)  # saving still works
         _stamp(result, started)
         write_json(out_file, result)
         raise

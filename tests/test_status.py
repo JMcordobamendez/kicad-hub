@@ -10,6 +10,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
+import kicad_hub
 import status  # noqa: E402
 from test_engine import EngineCase, BomTest  # noqa: E402
 
@@ -306,6 +307,32 @@ class StatusCommandTest(EngineCase):
         self.put(".gitignore", ".kicad-hub/\n")
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "first")
+
+    def test_only_the_board_s_files_are_its_versions(self):
+        self.put("firmware/main.c", "int main;\n")
+        self.put("lib/shared.pretty/R.kicad_mod", "(footprint)\n")
+        self.put("lib/unused.pretty/X.kicad_mod", "(footprint)\n")
+        self.put("hw/fp-lib-table", '(lib (name "shared")(uri "${KIPRJMOD}/../lib/shared.pretty"))\n'
+                                    '(lib (name "far")(uri "${KIPRJMOD}/../../elsewhere.pretty"))\n')
+        self.start_repository()
+        self.put("firmware/main.c", "int main(void);\n")
+        self.put("hw2/notes.txt", "a folder whose name starts the same\n")
+        self.put("lib/shared.pretty/R.kicad_mod", "(footprint (pad))\n")
+        self.put("lib/unused.pretty/X.kicad_mod", "(footprint (pad))\n")
+        self.git("mv", "hw/board.kicad_sch", "hw/moved.kicad_sch")          # both names, to save both
+        self.git("mv", "hw/moved.kicad_sch", "hw/board.kicad_sch")
+        self.put("hw/board.kicad_sch", "R1 22k\n")
+        self.assertEqual(self.status("--base", "none")[0], 0)
+        v = self.load(".kicad-hub/status.json")["versions"]
+        self.assertEqual([f["path"] for f in v["changed"]], ["hw/board.kicad_sch", "lib/shared.pretty/R.kicad_mod"])
+        self.assertEqual(v["others"], 3)
+
+    def test_a_project_at_the_top_has_the_whole_repository(self):
+        self.start_repository()
+        self.put("firmware/main.c", "int main;\n")
+        self.assertEqual(kicad_hub.board_paths("."), [""])
+        self.assertTrue(kicad_hub.of_the_board("firmware/main.c", [""]))
+        self.assertEqual(kicad_hub.versions("board", ".", ".")["others"], 0)
 
     def test_files_changed_on_both_sides_wait_for_a_choice(self):
         # KiCad can't open a board with git's conflict marks: the app has to ask first

@@ -660,7 +660,7 @@ merged only when the owner says; the owner's Windows PC session tries each build
       in KiCad. The drawing is made on every quick check (`.kicad-hub/quick/board-view.json`,
       64 KB for the example's 71 footprints and 428 pads). Tried in the app on the example
 
-- [ ] **Review of the app after v1.6.0** (in review, 2026-12-22; owner: "revisa lo hecho
+- [x] **Review of the app after v1.6.0** (#77, for v1.7.0, 2026-12-22; owner: "revisa lo hecho
       hasta ahora"), with the engine run on the owner's real board (108 footprints) and
       each failure reproduced before fixing it:
       - a file changed on both sides left the user stuck: KiCad can't open a board with
@@ -683,8 +683,11 @@ merged only when the owner says; the owner's Windows PC session tries each build
         wrong project folder when Windows gives its short path; network folders too;
       - "sits on top of" only when prints touch, "is too close to" when there is a gap;
         Parts: a ring around each part pointed at, and short footprint names.
-      Left to decide: Save version, Send for review and Update look at the whole repository,
-      so in one with firmware too, its files count as unsaved work of the board
+      - on a PC where git had no name set, *Start keeping versions* asked for it and then
+        said "already keeps versions" for ever; why an order stopped was gone in seconds.
+      Decision (owner, 2026-12-22): Save version, Send for review and Update only look at the
+      board's files: its folder, and the libraries its tables name outside it. The rest of the
+      repository (firmware, documents) is counted in one line, never saved nor waited for
 
 ### D — Versions and review without the terminal (medium to large, after B and C)
 Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per PR.

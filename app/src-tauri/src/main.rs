@@ -73,6 +73,7 @@ struct View {
     features: Features,
     ordering: Option<String>,
     order: Option<Value>,
+    order_problem: Option<String>,
 }
 
 #[derive(Default)]
@@ -86,6 +87,8 @@ struct Inner {
     watcher: Option<RecommendedWatcher>,
     /// Prepare the order is running: the engine's step now ("Starting" first).
     ordering: Option<String>,
+    /// Why the last Prepare the order stopped, until the next one.
+    order_problem: Option<String>,
 }
 
 type Shared = Arc<Mutex<Inner>>;
@@ -135,7 +138,7 @@ fn git_bin() -> PathBuf {
         if let Some(b) = std::env::var_os(base) {
             let sub = if base == "LOCALAPPDATA" { "Programs\\Git\\cmd\\git.exe" } else { "Git\\cmd\\git.exe" };
             let c = Path::new(&b).join(sub);
-            if c.is_file() && Command::new("git").arg("--version").output().is_err() {
+            if c.is_file() && quiet(Command::new("git").arg("--version")).output().is_err() {
                 return c;
             }
         }
@@ -143,13 +146,33 @@ fn git_bin() -> PathBuf {
     PathBuf::from("git")
 }
 
+const NO_GIT: &str = "Saving versions needs Git: install Git for Windows (git-scm.com), then try again.";
+
 /// Run git in a folder; its output, or its last error line in plain text.
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = quiet(Command::new(git_bin()).arg("-C").arg(dir).args(args))
+    git_paths(dir, args, &[])
+}
+
+/// The same, on the files given: by stdin, as Windows takes 32,000 characters in a command.
+fn git_paths(dir: &Path, args: &[&str], paths: &[String]) -> Result<String, String> {
+    let mut cmd = Command::new(git_bin());
+    cmd.arg("--literal-pathspecs").arg("-C").arg(dir).args(args); // "[1].step" is a name, not a pattern
+    if !paths.is_empty() {
+        cmd.args(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+    }
+    let mut child = quiet(&mut cmd)
         .env("GIT_TERMINAL_PROMPT", "0") // there is no terminal: signing in is a window or the browser
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|_| "Saving versions needs Git: install Git for Windows (git-scm.com), then try again.".to_string())?;
+        .env("LC_ALL", "C") // its messages in English: some are looked for below
+        .stdin(if paths.is_empty() { Stdio::null() } else { Stdio::piped() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| NO_GIT.to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {
+        use std::io::Write;
+        let _ = stdin.write_all(paths.join("\0").as_bytes());
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     } else {
@@ -274,6 +297,7 @@ fn view(inner: &Inner) -> View {
         features: Features { show_in_kicad: true },
         ordering: inner.ordering.clone(),
         order: inner.project.as_ref().and_then(|p| read_json(p, "order.json")),
+        order_problem: inner.order_problem.clone(),
     }
 }
 
@@ -455,6 +479,7 @@ fn prepare(app: &AppHandle, shared: &Shared) -> Result<(), String> {
         }
         let p = i.project.clone().ok_or("Choose a project first.")?;
         i.ordering = Some("Starting".into());
+        i.order_problem = None;
         p
     };
     push(app, shared);
@@ -504,7 +529,7 @@ fn prepare(app: &AppHandle, shared: &Shared) -> Result<(), String> {
         {
             let mut i = shared.lock().unwrap();
             i.ordering = None;
-            i.problem = problem;
+            i.order_problem = problem; // apart from the check's, which starts now
         }
         push(&app, &shared);
         check(&app, &shared);
@@ -636,12 +661,11 @@ fn save(project: &Project, message: &str, name: Option<String>, email: Option<St
     if paths.is_empty() {
         return Err("Nothing has changed since the last saved version.".into());
     }
-    for some in paths.chunks(100) { // Windows takes 32,000 characters in one command
-        let mut add = vec!["add", "-A", "--"];
-        add.extend(some.iter().map(String::as_str));
-        git(work, &add)?;
-    }
-    git(work, &["commit", "-q", "-m", message])?;
+    git_paths(work, &["add", "-A"], &paths)?;
+    // only these files: not what someone left staged for the firmware's next commit. Git
+    // takes no choice of files when it is finishing a merge
+    let merging = git(work, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).is_ok();
+    git_paths(work, &["commit", "-q", "-m", message], if merging { &[] } else { &paths })?;
     Ok(())
 }
 
@@ -651,11 +675,15 @@ const GITIGNORE: &str = include_str!("../../../template/.gitignore");
 /// template's .gitignore when there is none, and the first version.
 fn start_versions(project: &Project, name: Option<String>, email: Option<String>) -> Result<(), String> {
     let dir = Path::new(&project.dir);
-    if dir.join(".git").exists() {
+    // a repository without versions is one that stopped half way (e.g. to ask for the name)
+    if dir.join(".git").exists() && git(dir, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok() {
         return Err("This folder already keeps versions.".into());
     }
-    git(dir, &["init", "-q", "-b", "main"])?;
+    if !dir.join(".git").exists() {
+        git(dir, &["init", "-q", "-b", "main"])?;
+    }
     identity(dir, name, email)?;
+    ignore_outputs(dir); // also when the folder's own .gitignore doesn't list them
     if !dir.join(".gitignore").exists() {
         fs::write(dir.join(".gitignore"), GITIGNORE).map_err(|e| e.to_string())?;
     }
@@ -775,6 +803,16 @@ fn push_error(e: &str) -> String {
     format!("GitHub did not take it: {e}")
 }
 
+/// Git keeps from overwriting a file with unsaved changes: the board's are saved by now, so
+/// these are of the rest of the repository (firmware, documents).
+fn in_the_way(e: String) -> String {
+    if e.contains("would be overwritten") {
+        return "Other files of this repository (not the board's) have unsaved changes and new versions too: \
+                save those first, with the program you use for them.".into();
+    }
+    e
+}
+
 /// Update: bring the versions others sent. KiCad files can't be combined line by line, so
 /// unsaved work must be saved first, and a file changed on both sides is kept from one side.
 fn update(project: &Project) -> Result<String, String> {
@@ -804,7 +842,7 @@ fn update(project: &Project) -> Result<String, String> {
         Err(e) => {
             let conflicts = git(work, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
             if conflicts.is_empty() {
-                Err(e)
+                Err(in_the_way(e))
             } else {
                 Ok("Some files were changed on both sides: choose which to keep.".into())
             }
@@ -842,7 +880,7 @@ fn back_to_default(project: &Project) -> Result<String, String> {
         return Err("Save a version first, then go back.".into());
     }
     let (work, default) = (Path::new(&project.work), text(&v, "default"));
-    git(work, &["switch", "-q", &default])?;
+    git(work, &["switch", "-q", &default]).map_err(in_the_way)?;
     let synced = git(work, &["fetch", "-q", "origin"]).is_ok()
         && git(work, &["rev-parse", "--abbrev-ref", "@{u}"]).is_ok()
         && git(work, &["merge", "-q", "--ff-only", "@{u}"]).is_ok();
@@ -1146,6 +1184,19 @@ mod tests {
         assert!(fs::read_to_string(dir.join(".gitignore")).unwrap().contains("*-backups/"));
         assert!(start_versions(&p, None, None).unwrap_err().contains("already"));
         let _ = fs::remove_dir_all(&dir);
+
+        // it stopped after making the repository, to ask for the name: the second try goes on.
+        // A .gitignore of the user's that doesn't list the app's folder: not saved all the same
+        fs::create_dir_all(&dir).unwrap();
+        let p = project_in(&dir);
+        git(&dir, &["init", "-q", "-b", "main"]).unwrap();
+        fs::write(dir.join(".gitignore"), "*.tmp\n").unwrap();
+        fs::create_dir_all(dir.join(OUT)).unwrap();
+        fs::write(dir.join(OUT).join("status.json"), "{}").unwrap();
+        start_versions(&p, Some("Ana".into()), Some("ana@example.com".into())).unwrap();
+        let saved = git(&dir, &["ls-files"]).unwrap();
+        assert!(saved.contains("riego.kicad_pro") && !saved.contains(OUT), "{saved}");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1163,6 +1214,19 @@ mod tests {
         save(&p, "Moved the USB connector", None, None).unwrap();
         assert_eq!(git(&dir, &["log", "-1", "--format=%s"]).unwrap(), "Moved the USB connector");
         assert_eq!(git(&dir, &["status", "--porcelain", "--", "riego.kicad_pcb"]).unwrap(), "");
+
+        // a new file with odd characters and a deleted one are saved; the firmware's, staged
+        // by its own tool, are not
+        fs::write(dir.join("Módulo [1].step"), "x").unwrap();
+        fs::remove_file(dir.join("riego.kicad_pcb")).unwrap();
+        fs::write(dir.join("main.c"), "int main;").unwrap();
+        git(&dir, &["add", "main.c"]).unwrap();
+        let status = serde_json::json!({"versions": {"changed": [{"path": "riego.kicad_pcb"}, {"path": "Módulo [1].step"}]}});
+        fs::write(dir.join(OUT).join("status.json"), status.to_string()).unwrap();
+        save(&p, "Another module", None, None).unwrap();
+        let saved = git(&dir, &["-c", "core.quotepath=false", "show", "--name-status", "--format=", "HEAD"]).unwrap();
+        assert_eq!(saved, "A\tMódulo [1].step\nD\triego.kicad_pcb");
+        assert_eq!(git(&dir, &["status", "--porcelain", "--", "main.c"]).unwrap(), "A  main.c");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1286,8 +1350,21 @@ mod tests {
         git(&ana_dir, &["commit", "-q", "-m", "No board"]).unwrap();
         assert!(update(&ana).unwrap().contains("both sides"));
         keep.insert("riego.kicad_pcb".to_string(), "mine".to_string());
+        // meanwhile Ana's firmware has unsaved work: neither cancelling nor updating touches it
+        fs::write(ana_dir.join("main.c"), "ana's firmware").unwrap();
+        keep_one_side(&ana, &keep, true).unwrap();
+        assert!(update(&ana).unwrap().contains("both sides"));
         assert!(keep_one_side(&ana, &keep, false).unwrap().starts_with("Updated."));
         assert!(!ana_dir.join("riego.kicad_pcb").exists());
+        assert_eq!(fs::read_to_string(ana_dir.join("main.c")).unwrap(), "ana's firmware");
+
+        // Luis sends that same file: git won't write over Ana's, and she is told why
+        fs::write(luis_dir.join("main.c"), "luis's firmware").unwrap();
+        git(&luis_dir, &["add", "main.c"]).unwrap();
+        git(&luis_dir, &["commit", "-q", "-m", "Firmware"]).unwrap();
+        git(&luis_dir, &["push", "-q", "origin", "main"]).unwrap();
+        assert!(update(&ana).unwrap_err().contains("not the board's"));
+        assert_eq!(fs::read_to_string(ana_dir.join("main.c")).unwrap(), "ana's firmware");
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -166,6 +166,9 @@ function words(n) {
   return ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"][n] || String(n);
 }
 
+/** Why the order could not start, or why it stopped. */
+const orderTrouble = () => orderNote || (!state.ordering && state.order_problem) || "";
+
 function orderCard() {
   const o = state.order;
   const busy = !!state.ordering;
@@ -217,7 +220,7 @@ function orderCard() {
        <p class="tag-note">${esc(when || "About three minutes: it opens the datasheet links, gets prices and stock, and makes the Gerbers and the shopping list.")}</p>`;
   return `<section class="order-card" aria-labelledby="cost"><h2 id="cost">What it costs to build</h2>
     ${!o && !busy ? `<p class="tag-note">Prices, stock and the fab package are not ready yet.</p>` : ""}
-    ${body}${orderNote ? `<p class="tag-note said bad">${esc(orderNote)}</p>` : ""}${button}</section>`;
+    ${body}${orderTrouble() ? `<p class="tag-note said bad">${esc(orderTrouble())}</p>` : ""}${button}</section>`;
 }
 
 function sideOrder() {
@@ -232,7 +235,7 @@ function sideOrder() {
     <button type="button" class="pill primary" data-act="order" ${busy || state.checking ? "disabled" : ""}>
       ${busy ? "Preparing…" : o ? "Prepare again" : "Prepare the order"}</button>
     ${line ? `<span class="side-order-line" role="status">${esc(line)}</span>` : ""}
-    ${orderNote ? `<span class="said bad">${esc(orderNote)}</span>` : ""}</div>`;
+    ${orderTrouble() ? `<span class="said bad">${esc(orderTrouble())}</span>` : ""}</div>`;
 }
 
 // --- versions ---------------------------------------------------------------------------------
@@ -253,7 +256,7 @@ function versionsStrip() {
     text = "This folder doesn't keep versions yet. Keep one each time the board is worth going back to.";
     button = `<button type="button" class="pill" data-act="keep">Start keeping versions</button>`;
   } else if (!(v.changed || []).length) {
-    text = v.head ? `Everything is saved as a version (${v.head}: ${v.head_message}).` : "Nothing to save yet.";
+    text = v.head ? `${v.others ? "The board" : "Everything"} is saved as a version (${v.head}: ${v.head_message}).` : "Nothing to save yet.";
   } else {
     const n = v.changed.length;
     text = v.head ? `You have changed ${words(n)} ${n === 1 ? "file" : "files"} since the last saved version (${v.head}).`
@@ -263,10 +266,12 @@ function versionsStrip() {
       ${n > 8 ? `<span class="file-chip">+${n - 8}</span>` : ""}</div>`;
     button = `<button type="button" class="pill" data-act="save">Save version</button>`;
   }
+  const others = v.others ? `${plural(v.others, "file")} outside the board changed too (firmware, documents…): not saved from here.` : "";
   const where = v.repo && v.head ? whereLine(v) : "";
   return `<section class="versions full-only" aria-label="Versions"><div class="versions-text">
     ${where ? `<span class="where">${esc(where)}</span>` : ""}
     <span class="versions-line">${esc(text)}</span>${chips}
+    ${others ? `<span class="muted others">${esc(others)}</span>` : ""}
     ${versionsNote ? `<span class="said ${versionsNote.ok ? "good" : "bad"}" role="status">${esc(versionsNote.message)}</span>` : ""}
     </div><div class="versions-buttons">${button}${reviewButtons(v)}</div></section>`;
 }
@@ -433,7 +438,14 @@ async function loadBoard() {
   const key = (state.status && state.status.checked_at) || null;
   if (boardFor === key) return;
   boardFor = key;
+  const line = () => (board && partsPinned !== null && board.bom[partsPinned] ? JSON.stringify(board.bom[partsPinned].refs) : "");
+  const pinned = line();
   try { board = await core.invoke("get_board"); } catch (e) { board = null; }
+  if (pinned && line() !== pinned) { // the list moved: follow the line pinned, or let it go
+    const i = board ? board.bom.findIndex((g) => JSON.stringify(g.refs) === pinned) : -1;
+    partsPinned = i < 0 ? null : i;
+  }
+  partsHover = null;
   placed = loadPlaced();
   render();
 }

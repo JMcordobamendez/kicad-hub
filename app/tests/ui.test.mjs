@@ -461,6 +461,23 @@ await test("a wrong folder is said beside the button, and the open project stays
   await page.close();
 });
 
+await test("files outside the board are counted apart, and don't ask to be saved", async () => {
+  const versions = { git: true, repo: true, head: "744cb38", head_message: "Power", branch: "main", default: "main", remote: true,
+                     changed: [], others: 3, conflicts: [], ahead: 0, behind: 0 };
+  const page = await open({ ...base, status: { ...fixture("status-tidy.json"), versions } });
+  assert.match(await page.textContent(".versions-line"), /^The board is saved as a version/);
+  assert.match(await page.textContent(".others"), /^3 files outside the board changed too/);
+  assert.equal(await page.$("[data-act='save']"), null);
+  await page.close();
+});
+
+await test("why the order stopped stays after the check that follows it", async () => {
+  const page = await open({ ...base, order_problem: "Preparing the order stopped." });
+  assert.match(await page.textContent(".order-card"), /Preparing the order stopped\./);
+  assert.equal(await page.$(".problem"), null);
+  await page.close();
+});
+
 await browser.close();
 if (failures) {
   console.error(`${failures} failed`);
