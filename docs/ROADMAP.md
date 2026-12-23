@@ -89,7 +89,8 @@ in the browser full of jargon) and commissioned a **desktop app beside KiCad** (
 merged; phase 7D done in the app (#72, #73). v1.6.0 published with the installer and the
 plugin (2026-11-28); v1.7.0 (2026-12-22) adds Parts and the review of the app; v1.8.0
 (2026-12-22) adds "See what changed" and safe updates, tried with the installer and KiCad
-open together on a real Windows; v1.8.1 the same day corrects its frames and colours. Next: the owner uses it on their own PC with a real board
+open together on a real Windows; v1.8.1 the same day corrects its frames and colours; v1.9.0
+adds Spanish, how to fix each error, going back to a version, the real cost and "Put it on GitHub". Next: the owner uses it on their own PC with a real board
 (above all Send for review, signed in to GitHub). Left in B: KiBot optional.
 Left in A: the template repository. Then versions without the terminal (D).
 
@@ -564,7 +565,7 @@ developer wrote that KiCad 11 will not ship Python any more.
       the report counting unchecked datasheet links once by part and once by link.
       Still open: a `GET /main/$$:0:$$` 404 when the portal opens (probably the viewer's
       scripts)
-- [x] **"Put it on GitHub"** in the desktop app (in review, 2026-12-22; was the "Prepare for
+- [x] **"Put it on GitHub"** in the desktop app (v1.9.0, 2026-12-22; was the "Prepare for
       GitHub" button of the plugin). Two steps: *Create it on GitHub* opens GitHub's own page
       with the name and "private" filled in (no token in the app, as decided), and the
       address pasted becomes the folder's `origin`; every version is sent. A tick, on by
@@ -788,7 +789,7 @@ Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per P
       Not covered: signing in to GitHub (a local repository stood in for it) and the
       owner's own PC. Seen there: when KiCad fills the copper zones again, small changes all
       over the board join into one frame almost as big as the board (fixed, next item)
-- [x] **The page, reviewed by using it** (in review, 2026-12-22; owner's yes to all of it).
+- [x] **The page, reviewed by using it** (v1.9.0, 2026-12-22; owner's yes to all of it).
       Versions is a section beside Status and Parts, also in the strip (it was at the bottom
       of Status, four screens down on a board with errors); the list is two, "Fix before
       ordering" and "To tidy up"; errors have a colour of their own (two more variables per
@@ -797,7 +798,7 @@ Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per P
       Parts: a wide board goes over the list and stays in view, and names are never cut in
       the middle of a word. Theme is a small button. The keyboard: every render keeps the
       focus, Tab stays inside a dialog, and closing it goes back to what opened it
-- [x] **The app in Spanish** (in review, 2026-12-22). Decided: the engine, the core and the page
+- [x] **The app in Spanish** (v1.9.0, 2026-12-22). Decided: the engine, the core and the page
       go on speaking English, and the page changes each text for its translation as it makes
       it (`app/ui/language.js`, with the sentences in `app/ui/es.js`). One without a
       translation stays in English. The language is the system's, with a button beside the
@@ -805,26 +806,26 @@ Done in the desktop app (owner, 2026-11-28: "sigue con la 7D"), one action per P
       for a sentence without Spanish: the engine's (all its tables, some 2700), the core's, the
       guides' and whatever the other tests show. Another language is another file like
       `es.js`. The installer, the report and the portal are still in English
-- [x] **How to fix it** (in review, 2026-12-22): under each row, two or three steps with the
+- [x] **How to fix it** (v1.9.0, 2026-12-22): under each row, two or three steps with the
       keys and menus of KiCad 10 and a drawing of how it is and how it should be
       (`app/ui/guides.js`, about 30 guides for over 100 kinds of row). A test asks for a guide
       for every kind the engine gives, except a short list of rare ones. The names of the
       menus were compared with KiCad 10.0.4's own
-- [x] **What it really costs** (in review, 2026-12-22). The card gave the price of the parts
+- [x] **What it really costs** (v1.9.0, 2026-12-22). The card gave the price of the parts
       under "What it costs to build", which made a board look like $1.57. Now it says they
       are the parts, and adds having 5 boards made, with the parts soldered by the fab or by
       you (`scripts/making.py`). Decided: only JLCPCB's **published** prices, in
       `fab-profiles/jlcpcb/prices.json` with their pages and the day they were read; what it
       does not publish (boards over 100 × 100 mm or of 6 layers, shipping, taxes) is said, not
       guessed, and a button opens its quote. When the prices change, only that file does
-- [x] **Go back to an earlier version** (in review, 2026-12-22; owner: "haz las mejoras
+- [x] **Go back to an earlier version** (v1.9.0, 2026-12-22; owner: "haz las mejoras
       propuestas menos la 5", four of the five proposed: this, how to fix each error, the real
       cost and Spanish; not signing the installer). "Earlier versions" in Versions: each one
       with what changed since (`changes since:<commit>`) and "Go back to this one", which
       saves the design as it was then as one version more. What was not saved is saved first,
       so nothing is ever lost and no question about it is asked. Only the design's files
       (`DESIGN`): not the firmware, the documents or `.github`. Tried in the real app
-- [x] **A board made with it, as a newcomer would** (in review, #85, 2026-12-22; owner: "hazte
+- [x] **A board made with it, as a newcomer would** (#85, v1.9.0, 2026-12-22; owner: "hazte
       un proyectillo casero de una PCB básica usando la herramienta, para depurarla como lo
       haría un humano"). A USB-C night light of 13 parts, KiCad 10.0.4, with a beginner's
       mistakes (CC2 unconnected, a track forgotten, no part numbers), used through the real
